@@ -15,6 +15,22 @@ export interface Asset {
   owner: string | null; business_unit: string | null; criticality: Severity
   data_classification: DataClassification; hostname: string | null; description: string | null
   tags: string[]; created_at: string; updated_at: string
+  source: 'local' | 'leanix'; external_id: string | null; external_type: 'Application' | 'ITComponent' | null
+  external_url: string | null; external_data: Record<string, unknown>; lifecycle: string | null
+  mastered_fields: string[]; synced_at: string | null; archived_at: string | null
+}
+
+export interface Integration {
+  org_id: string; provider: 'leanix'; base_url: string; workspace: string | null
+  fact_sheet_types: string[]; enabled: boolean; has_token: boolean
+  last_sync_at: string | null; last_status: string | null
+}
+
+export interface SyncRun {
+  id: string; org_id: string; trigger: 'manual' | 'scheduled'; triggered_by: string | null
+  status: 'running' | 'completed' | 'failed'; started_at: string; finished_at: string | null
+  stats: { received?: number; created?: number; updated?: number; unchanged?: number; adopted?: number; renamed?: number; archived?: number; duration_ms?: number }
+  error: string | null
 }
 
 export interface CryptoAsset {

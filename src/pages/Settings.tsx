@@ -9,6 +9,7 @@ import type { AppRole } from '../lib/types'
 import { errorMessage, fmtDate, roleLabel } from '../lib/labels'
 import { Button, Card, ErrorBox, Field, Input, Notice, PageHeader, Select, Table, Td, Th } from '../components/ui'
 import { useMembers } from '../components/FindingEditor'
+import { LeanixSettings } from '../components/LeanixSettings'
 
 const roleOptions = (['viewer', 'analyst', 'admin', 'owner'] as AppRole[]).map((r) => ({ value: r, label: roleLabel[r] }))
 
@@ -39,7 +40,7 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Einstellungen" subtitle={`Organisation, Benutzer & Rollen – deine Rolle: ${role ? roleLabel[role] : ''}`} />
+      <PageHeader title="Einstellungen" subtitle={`Organisation, Benutzer & Rollen, Integrationen – deine Rolle: ${role ? roleLabel[role] : ''}`} />
       <ErrorBox error={error} />
       {info && <Notice tone="success">{info}</Notice>}
 
@@ -104,6 +105,8 @@ export function SettingsPage() {
               )}
             </Card>
           )}
+
+          {canAdmin && <LeanixSettings />}
         </div>
 
         <div className="space-y-6">
