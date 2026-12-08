@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { FileJson, FileSpreadsheet, FileBadge, Terminal, Sparkles, Upload, Trash2 } from 'lucide-react'
+import { FileJson, FileSpreadsheet, FileBadge, ShieldCheck, Terminal, Sparkles, Upload, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useOrg } from '../lib/org'
 import { unwrap, useAsync } from '../lib/useAsync'
@@ -8,15 +8,28 @@ import type { Scan } from '../lib/types'
 import { assetTypeLabel, errorMessage, fmtDate, scanTypeLabel } from '../lib/labels'
 import { cbomToRecords } from '../shared/cbom.js'
 import { importInventory } from '../shared/importer.js'
+import { isMpqFindings, mpqFindingsToRecords } from '../shared/mpq.js'
 import { CSV_TEMPLATE, csvToRecords, parseCsv } from '../lib/csv'
 import { loadDemoData } from '../lib/demo'
 import { downloadFile } from '../lib/download'
 import { Button, Card, EmptyState, ErrorBox, Field, Input, Notice, PageHeader, Spinner, Table, Td, Th, cx } from '../components/ui'
 
-type Kind = 'cbom' | 'cert' | 'csv'
-interface Pending { kind: Kind; fileNames: string[]; records: Record<string, unknown>[]; assets: { name: string }[]; warnings: string[] }
+type Kind = 'cbom' | 'cert' | 'csv' | 'mpq'
+interface Pending {
+  kind: Kind; fileNames: string[]; records: Record<string, unknown>[]; assets: { name: string }[]; warnings: string[]
+  /** Nur migrate-post-quantum: Rohdaten, um bei geänderter Option neu auszuwerten */
+  mpq?: { docs: unknown[]; includeNeedsValidation: boolean; needsValidation: number }
+}
 
-const scanTypeFor: Record<Kind, string> = { cbom: 'cbom_import', cert: 'certificate_import', csv: 'csv_import' }
+const scanTypeFor: Record<Kind, string> = { cbom: 'cbom_import', cert: 'certificate_import', csv: 'csv_import', mpq: 'pqc_audit_import' }
+
+function mpqPending(fileNames: string[], docs: unknown[], includeNeedsValidation: boolean): Pending {
+  const all = docs.map((d) => mpqFindingsToRecords(d, { includeNeedsValidation }))
+  return {
+    kind: 'mpq', fileNames, records: all.flatMap((a) => a.records), assets: all.flatMap((a) => a.assets), warnings: all.flatMap((a) => a.warnings),
+    mpq: { docs, includeNeedsValidation, needsValidation: all.reduce((n, a) => n + a.stats.needs_validation, 0) },
+  }
+}
 
 export function DiscoveryPage() {
   const { org, canWrite, canAdmin } = useOrg()
@@ -26,7 +39,7 @@ export function DiscoveryPage() {
   const [progress, setProgress] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<string | null>(null)
-  const inputs = { cbom: useRef<HTMLInputElement>(null), cert: useRef<HTMLInputElement>(null), csv: useRef<HTMLInputElement>(null) }
+  const inputs = { cbom: useRef<HTMLInputElement>(null), cert: useRef<HTMLInputElement>(null), csv: useRef<HTMLInputElement>(null), mpq: useRef<HTMLInputElement>(null) }
 
   const scans = useAsync(async () => unwrap(await supabase.from('scans').select('*').eq('org_id', org!.id).order('started_at', { ascending: false }).limit(50)) as Scan[], [org?.id])
 
@@ -35,9 +48,16 @@ export function DiscoveryPage() {
     setError(null); setResult(null)
     try {
       const list = [...files]
-      if (kind === 'cbom') {
-        const parsed = list.map(async (f) => cbomToRecords(JSON.parse(await f.text())))
-        const all = await Promise.all(parsed)
+      if (kind === 'cbom' || kind === 'mpq') {
+        const docs: unknown[] = await Promise.all(list.map(async (f) => JSON.parse(await f.text())))
+        // findings.json von migrate-post-quantum auch im CBOM-Feld erkennen
+        if (kind === 'mpq' || docs.every(isMpqFindings)) {
+          setPending(mpqPending(list.map((f) => f.name), docs, false))
+          return
+        }
+        if (docs.some(isMpqFindings)) throw new Error('CBOM-Dateien und findings.json bitte getrennt importieren.')
+        const parsed = docs.map((d) => cbomToRecords(d))
+        const all = parsed
         setPending({ kind, fileNames: list.map((f) => f.name), records: all.flatMap((a) => a.records), assets: all.flatMap((a) => a.assets), warnings: all.flatMap((a) => a.warnings) })
       } else if (kind === 'cert') {
         const { parseCertificateFile } = await import('../lib/certs')
@@ -63,7 +83,7 @@ export function DiscoveryPage() {
     try {
       const { stats } = await importInventory(supabase, {
         orgId: org!.id,
-        scan: { name: pending.fileNames.join(', ').slice(0, 200), scan_type: scanTypeFor[pending.kind], source: 'Web-Upload' },
+        scan: { name: pending.fileNames.join(', ').slice(0, 200), scan_type: scanTypeFor[pending.kind], source: pending.kind === 'mpq' ? 'migrate-post-quantum (Web-Upload)' : 'Web-Upload' },
         assets: pending.assets,
         records: pending.records,
         defaultAssetName: assetName.trim() || null,
@@ -128,10 +148,22 @@ export function DiscoveryPage() {
             <div className="flex flex-wrap gap-2 text-sm">
               {Object.entries(byType ?? {}).map(([k, v]) => <span key={k} className="rounded-md bg-surface-2 px-2 py-1">{assetTypeLabel[k as keyof typeof assetTypeLabel] ?? k}: <span className="font-semibold tabular-nums">{v}</span></span>)}
             </div>
+            {pending.mpq && (
+              <div className="space-y-2 rounded-md bg-surface-1 p-3 text-sm">
+                <p className="text-ink-700">Befunde aus <span className="font-medium">migrate-post-quantum</span>: Jeder Befund wird ein Krypto-Asset beim jeweiligen Scope (Repository, System, Hersteller). Bestätigte, nicht behobene Befunde erzeugen über die Regel <span className="font-mono text-xs">MPQ-FINDING</span> ein Finding mit Schwere und Migrationsweg aus der Bewertung des Skills. Erneute Importe aktualisieren die Einträge anhand des <span className="font-mono text-xs">fingerprint</span>.</p>
+                {pending.mpq.needsValidation > 0 && (
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={pending.mpq.includeNeedsValidation} disabled={busy}
+                      onChange={(e) => setPending(mpqPending(pending.fileNames, pending.mpq!.docs, e.target.checked))} />
+                    Auch {pending.mpq.needsValidation} ungeprüfte Befunde (<span className="font-mono text-xs">needs_validation</span>) ins Inventar übernehmen – ohne MPQ-Finding
+                  </label>
+                )}
+              </div>
+            )}
             {pending.warnings.length > 0 && <ul className="list-inside list-disc text-xs text-serious">{pending.warnings.slice(0, 10).map((w) => <li key={w}>{w}</li>)}</ul>}
-            <Field label="IT-Asset für Datensätze ohne Zuordnung" hint="Optional. Wird bei Bedarf angelegt (z. B. Name der Anwendung oder des Servers).">
+            {pending.kind !== 'mpq' && <Field label="IT-Asset für Datensätze ohne Zuordnung" hint="Optional. Wird bei Bedarf angelegt (z. B. Name der Anwendung oder des Servers).">
               <Input value={assetName} onChange={(e) => setAssetName(e.target.value)} placeholder={pending.assets[0]?.name ?? 'z. B. Kunden-API'} className="max-w-md" />
-            </Field>
+            </Field>}
             <div className="flex items-center gap-2">
               <Button variant="primary" onClick={runImport} loading={busy} disabled={!pending.records.length}>Importieren</Button>
               <Button variant="ghost" onClick={() => setPending(null)} disabled={busy}>Verwerfen</Button>
@@ -146,6 +178,7 @@ export function DiscoveryPage() {
         {source(<FileBadge className="size-5" />, 'Zertifikate importieren', <>X.509-Zertifikate als PEM (auch Bundles/Chains), CRT, CER oder DER. Die Dateien werden ausschließlich im Browser gelesen.</>, 'cert', '.pem,.crt,.cer,.der,.cert')}
         {source(<FileSpreadsheet className="size-5" />, 'CSV-Import', <>Tabellarische Inventare, z. B. aus CMDB oder Excel (Trennzeichen ; oder ,).</>, 'csv', '.csv,text/csv',
           <Button variant="ghost" onClick={() => downloadFile('cryptoinventory-vorlage.csv', CSV_TEMPLATE, 'text/csv')}>Vorlage herunterladen</Button>)}
+        {source(<ShieldCheck className="size-5" />, 'PQC-Audit (migrate-post-quantum)', <>Die <span className="font-mono text-xs">findings.json</span> des Agent-Skills <a className="text-brand-600 hover:underline" href="https://github.com/Factory-AI/migrate-post-quantum" target="_blank" rel="noreferrer">migrate-post-quantum</a>: bestätigte Befunde mit Schwere, Harvest-now-decrypt-later-Exposition, Blast Radius und Migrationsweg.</>, 'mpq', '.json,application/json')}
         <Card>
           <div className="flex items-start gap-3">
             <span className="grid size-10 shrink-0 place-items-center rounded-md bg-brand-50 text-brand-700"><Sparkles className="size-5" /></span>
@@ -170,6 +203,9 @@ export function DiscoveryPage() {
           <pre className="overflow-x-auto rounded-md bg-ink-900 p-3 font-mono text-xs text-surface-2">{`# Scan durchführen und als CBOM speichern
 npm run scan -- tls example.com:443 api.example.com --out cbom-tls.json
 npm run scan -- code ./mein-repo --asset "Kunden-API" --out cbom-code.json
+
+# Befunde von migrate-post-quantum übernehmen (findings.json)
+npm run scan -- mpq ./findings.json --upload --org ${org?.id}
 
 # Direkt in diese Organisation hochladen (Login mit deinem Benutzer)
 SUPABASE_URL=… SUPABASE_PUBLISHABLE_KEY=… CRYPTOSCAN_EMAIL=… CRYPTOSCAN_PASSWORD=… \\

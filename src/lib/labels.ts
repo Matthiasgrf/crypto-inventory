@@ -30,6 +30,7 @@ export const categoryLabel: Record<string, string> = {
 export const scanTypeLabel: Record<string, string> = {
   cbom_import: 'CBOM-Import', tls_scan: 'TLS-Scan', code_scan: 'Code-Scan', filesystem_scan: 'Dateisystem-Scan',
   certificate_import: 'Zertifikatsimport', csv_import: 'CSV-Import', manual: 'Manuell', demo: 'Demo-Daten',
+  pqc_audit_import: 'PQC-Audit (migrate-post-quantum)',
 }
 export const primitiveLabel: Record<string, string> = {
   signature: 'Signatur', pke: 'Public-Key-Verschlüsselung', kem: 'Key Encapsulation (KEM)', 'key-agree': 'Schlüsselvereinbarung',

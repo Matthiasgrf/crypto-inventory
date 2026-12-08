@@ -1,0 +1,66 @@
+[
+  {
+    "fingerprint": "a1b2c3-jwt-rs256",
+    "verdict": "confirmed",
+    "title": "JWT access tokens signed with RS256",
+    "description": "The auth service signs all access tokens with an RSA-2048 key.",
+    "scope": { "kind": "repository", "name": "auth-service", "unit": "repo:auth-service" },
+    "asset": { "family": "RSA", "algorithm": "RSASSA-PKCS1-v1_5 with SHA-256", "function": "signature", "quantum_status": "vulnerable", "key_bits": 2048 },
+    "evidence": [
+      { "kind": "source", "ref": "src/token/signer.ts", "line": 42, "description": "jwt.sign(payload, key, { algorithm: 'RS256' })" },
+      { "kind": "config", "ref": "config/keys.yaml", "description": "rsa key size 2048" }
+    ],
+    "evidence_level": "code",
+    "control": "first_party",
+    "confidence": "high",
+    "blast_radius": { "reach": "multiple_systems", "what_falls_next": ["api-gateway", "billing"], "stays_isolated": ["batch-jobs"], "rationale": "All services trust this key." },
+    "exposure": { "harvest_now_decrypt_later": "no", "data_lifetime": "short", "key_lifetime": "long", "reachability": "public", "rationale": "Signatures cannot be harvested for later decryption." },
+    "severity": { "level": "high", "rationale": "Long-lived key trusted by several systems.", "raised_by_blast_radius": true },
+    "migration": {
+      "target": ["ML-DSA-65"],
+      "approach": "add_pq_alongside_classical",
+      "steps": ["Add ML-DSA key pair", "Publish both keys in JWKS"],
+      "blockers": ["jose library lacks ML-DSA"],
+      "stopgap": { "change": "Rotate to RSA-3072", "reason": "Library support pending" },
+      "effort": "medium"
+    },
+    "remediation_status": "planned"
+  },
+  {
+    "fingerprint": "d4e5-tls-x25519",
+    "verdict": "confirmed",
+    "title": "Public TLS endpoint negotiates X25519 only",
+    "scope": { "kind": "system", "name": "shop-frontend", "unit": "sys:shop" },
+    "asset": { "family": "X25519", "algorithm": "X25519", "function": "key_exchange", "quantum_status": "vulnerable", "protocol": "TLS 1.3" },
+    "evidence": [ { "kind": "observation", "ref": "https://shop.example.com:443", "description": "ServerHello group x25519", "live": true } ],
+    "severity": { "level": "informational", "rationale": "Hybrid available soon." },
+    "exposure": { "harvest_now_decrypt_later": "yes", "data_lifetime": "long", "rationale": "Customer data." }
+  },
+  {
+    "fingerprint": "f6-hybrid",
+    "verdict": "confirmed",
+    "title": "Internal mesh already uses X25519MLKEM768",
+    "scope": { "kind": "system", "name": "shop-frontend", "unit": "sys:shop" },
+    "asset": { "family": "hybrid", "algorithm": "X25519MLKEM768", "function": "key_exchange", "quantum_status": "hybrid" },
+    "evidence": [ { "kind": "config", "repository": "infra", "ref": "mesh/tls.yaml", "line": 7, "description": "groups: X25519MLKEM768" } ],
+    "severity": { "level": "low", "rationale": "Already hybrid." },
+    "remediation_status": "remediated",
+    "remediation_evidence": "Verified with openssl s_client."
+  },
+  {
+    "fingerprint": "g7-maybe",
+    "verdict": "needs_validation",
+    "title": "Possible ECDSA use in vendor SDK",
+    "scope": { "kind": "vendor", "name": "Payments Inc.", "unit": "vendor:payments" },
+    "evidence": [ { "kind": "document", "ref": "https://vendor.example/docs", "description": "Mentions ECDSA" } ]
+  },
+  {
+    "fingerprint": "h8-false",
+    "verdict": "rejected",
+    "title": "MD5 in test fixture",
+    "scope": { "kind": "repository", "name": "auth-service", "unit": "repo:auth-service" },
+    "evidence": [ { "kind": "source", "ref": "test/fixtures.ts", "description": "md5 used for fixture name only" } ],
+    "reason": "Not a security use."
+  },
+  { "verdict": "confirmed", "title": "broken record without fingerprint", "scope": { "kind": "repository", "name": "x", "unit": "u" } }
+]

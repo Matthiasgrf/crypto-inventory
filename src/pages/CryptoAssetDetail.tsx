@@ -10,6 +10,7 @@ import { migrationRecommendation } from '../shared/algorithms.js'
 import { Button, Card, DefinitionList, EmptyState, ErrorBox, PageHeader, QuantumBadge, RiskScore, SeverityBadge, Spinner, Table, Tag, Td, Th } from '../components/ui'
 import { CryptoAssetForm } from '../components/CryptoAssetForm'
 import { FindingEditor } from '../components/FindingEditor'
+import { MpqAssessment, type MpqData } from '../components/MpqAssessment'
 
 export function CryptoAssetDetailPage() {
   const { id } = useParams()
@@ -37,11 +38,12 @@ export function CryptoAssetDetailPage() {
   if (loading && !data) return <Spinner />
   if (!data) return <ErrorBox error={loadError ?? 'Nicht gefunden'} />
   const { ca, findings, audit } = data
-  const rec = migrationRecommendation(ca)
+  const mpq = ca.properties?.mpq && typeof ca.properties.mpq === 'object' ? (ca.properties.mpq as MpqData) : null
+  const rec = mpq?.migration ? null : migrationRecommendation(ca)
   const d = daysUntil(ca.not_after)
   const open = findings.filter((f) => f.status === 'open' || f.status === 'in_progress')
 
-  const props = Object.entries(ca.properties ?? {}).filter(([, v]) => v !== null && v !== undefined && v !== '')
+  const props = Object.entries(ca.properties ?? {}).filter(([k, v]) => k !== 'mpq' && v !== null && v !== undefined && v !== '')
 
   return (
     <>
@@ -91,6 +93,8 @@ export function CryptoAssetDetailPage() {
               </div>
             )}
           </Card>
+
+          {mpq && <MpqAssessment data={mpq} />}
 
           <Card title={`Findings (${open.length} offen)`} pad={false}>
             {findings.length === 0 ? <EmptyState title="Keine Findings – dieses Asset verletzt keine aktive Richtlinie." /> : (

@@ -102,7 +102,11 @@ export async function importInventory(supabase, opts) {
       row.asset_id = an ? assetIds.get(an) ?? null : null
       row.org_id = orgId
       row.scan_id = scanId
-      row.dedup_key = await sha256Hex([row.asset_type, row.name, row.location ?? '', row.asset_id ?? '', row.fingerprint_sha256 ?? '', row.cert_serial ?? ''].join('|'))
+      // Quellen mit eigener stabiler ID (z. B. migrate-post-quantum) behalten ihren Eintrag,
+      // auch wenn sich Titel oder Fundstelle ändern
+      row.dedup_key = r.external_ref
+        ? await sha256Hex(['ext', row.source, String(r.external_ref), row.asset_id ?? ''].join('|'))
+        : await sha256Hex([row.asset_type, row.name, row.location ?? '', row.asset_id ?? '', row.fingerprint_sha256 ?? '', row.cert_serial ?? ''].join('|'))
       rows.set(row.dedup_key, row)
     }
 
