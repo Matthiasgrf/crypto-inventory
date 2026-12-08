@@ -16,6 +16,10 @@ export const findingStatusLabel: Record<FindingStatus, string> = {
 export const quantumLabel: Record<QuantumStatus, string> = {
   quantum_safe: 'Quantensicher', hybrid: 'Hybrid (PQC)', quantum_vulnerable: 'Quantenanfällig', not_applicable: 'Klassisch unsicher / n. a.', unknown: 'Unbekannt',
 }
+export const lifecycleLabel: Record<string, string> = {
+  plan: 'Planung', phaseIn: 'Einführung', active: 'Aktiv', phaseOut: 'Auslaufend', endOfLife: 'End of Life',
+}
+export const factSheetTypeLabel: Record<string, string> = { Application: 'Application', ITComponent: 'IT Component' }
 export const roleLabel: Record<AppRole, string> = { owner: 'Owner', admin: 'Administrator', analyst: 'Analyst', viewer: 'Leser' }
 export const classificationLabel: Record<DataClassification, string> = {
   public: 'Öffentlich', internal: 'Intern', confidential: 'Vertraulich', strictly_confidential: 'Streng vertraulich',

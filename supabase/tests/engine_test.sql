@@ -16,7 +16,7 @@ create or replace function pg_temp.check(cond boolean, msg text) returns void la
 begin if not coalesce(cond, false) then raise exception 'TEST FEHLGESCHLAGEN: %', msg; end if; end $$;
 
 create temp table ctx (org uuid, asset uuid) on commit drop;
-grant all on ctx to authenticated;
+grant all on ctx to authenticated, service_role;
 set local role authenticated;
 
 -- Alice legt Organisation an und inventarisiert
@@ -93,6 +93,92 @@ do $$ begin
 exception when raise_exception then
   if sqlerrm like 'TEST FEHLGESCHLAGEN%' then raise; end if;
 end $$;
+
+-- ---------------------------------------------------------------------
+-- LeanIX-Integration
+-- ---------------------------------------------------------------------
+-- Leser darf die Konfiguration nicht ändern
+select pg_temp.login('22222222-2222-2222-2222-222222222222');
+do $$ begin
+  perform public.set_leanix_config((select org from ctx), 'https://eu-10.leanix.net', 'x', array['Application'], true);
+  raise exception 'TEST FEHLGESCHLAGEN: Leser darf LeanIX nicht konfigurieren';
+exception when insufficient_privilege then null; end $$;
+
+select pg_temp.login('11111111-1111-1111-1111-111111111111');
+do $$ begin
+  perform public.set_leanix_config((select org from ctx), 'https://evil.example.com', 'x', array['Application'], true);
+  raise exception 'TEST FEHLGESCHLAGEN: fremde Adresse akzeptiert';
+exception when invalid_parameter_value then null; end $$;
+select public.set_leanix_config((select org from ctx), 'https://EU-10.leanix.net/', 'geheim-123', array['Application', 'ITComponent'], true);
+select public.set_leanix_config((select org from ctx), 'https://eu-10.leanix.net', null, array['Application', 'ITComponent'], false);
+select pg_temp.check((select has_token and base_url = 'https://eu-10.leanix.net' and not enabled from public.integrations), 'LeanIX-Konfiguration gespeichert, Token bleibt erhalten');
+do $$ begin
+  perform token_secret_id from public.integrations;
+  raise exception 'TEST FEHLGESCHLAGEN: Token-Verweis lesbar';
+exception when insufficient_privilege then null; end $$;
+do $$ begin
+  perform public.leanix_get_config((select org from ctx));
+  raise exception 'TEST FEHLGESCHLAGEN: leanix_get_config für Nutzer aufrufbar';
+exception when insufficient_privilege then null; end $$;
+do $$ begin
+  perform public.leanix_apply((select org from ctx), '[]');
+  raise exception 'TEST FEHLGESCHLAGEN: leanix_apply für Nutzer aufrufbar';
+exception when insufficient_privilege then null; end $$;
+
+-- Abgleich wie die Edge Function (service_role, kein Nutzer)
+reset role;
+set local role service_role;
+select set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '', true);
+select pg_temp.check(public.leanix_get_config((select org from ctx)) ->> 'token' = 'geheim-123', 'Edge Function liest Token');
+select pg_temp.check((
+  select (s ->> 'created')::int = 2 and (s ->> 'adopted')::int = 1 and (s ->> 'renamed')::int = 1 and (s ->> 'archived')::int = 0
+  from (select public.leanix_apply((select org from ctx), '[
+    {"external_id":"fs-itc-1","external_type":"ITComponent","name":"Webshop","kind":"database","lifecycle":"active","tags":[],"mastered_fields":["name","kind","description","tags","lifecycle","owner"]},
+    {"external_id":"fs-app-1","external_type":"Application","name":"Webshop","description":"Online-Shop","owner":"Eva","business_unit":"Vertrieb","kind":"application","criticality":"critical","lifecycle":"active","tags":["Region: EU"],"external_url":"https://eu-10.leanix.net/ws/factsheet/Application/fs-app-1","mastered_fields":["name","kind","description","tags","lifecycle","owner","business_unit","criticality"]},
+    {"external_id":"fs-app-2","external_type":"Application","name":"CRM","kind":"application","criticality":"low","tags":[],"mastered_fields":["name","kind","description","tags","lifecycle","owner","business_unit","criticality"]}
+  ]'::jsonb) s) x), 'Erster Abgleich: 2 angelegt, 1 übernommen, 1 umbenannt');
+select pg_temp.check((select id = (select asset from ctx) and source = 'leanix' and criticality = 'critical' and owner = 'Eva' and data_classification = 'confidential'
+                      from public.assets where external_id = 'fs-app-1'), 'Lokales Asset übernommen, lokale Felder bleiben');
+select pg_temp.check((select count(*) = 3 from public.crypto_assets where asset_id = (select asset from ctx)), 'Krypto-Assets hängen weiter am übernommenen System');
+select pg_temp.check(exists (select 1 from public.assets where external_id = 'fs-itc-1' and name = 'Webshop [IT Component]' and kind = 'database'), 'Namenskollision aufgelöst');
+select pg_temp.check((
+  select (s ->> 'unchanged')::int = 2 and (s ->> 'archived')::int = 1
+  from (select public.leanix_apply((select org from ctx), '[
+    {"external_id":"fs-itc-1","external_type":"ITComponent","name":"Webshop","kind":"database","lifecycle":"active","tags":[],"mastered_fields":["name","kind","description","tags","lifecycle","owner"]},
+    {"external_id":"fs-app-1","external_type":"Application","name":"Webshop","description":"Online-Shop","owner":"Eva","business_unit":"Vertrieb","kind":"application","criticality":"critical","lifecycle":"active","tags":["Region: EU"],"external_url":"https://eu-10.leanix.net/ws/factsheet/Application/fs-app-1","mastered_fields":["name","kind","description","tags","lifecycle","owner","business_unit","criticality"]}
+  ]'::jsonb) s) x), 'Zweiter Abgleich: unverändert, CRM archiviert');
+select pg_temp.check((select archived_at is not null from public.assets where external_id = 'fs-app-2'), 'Archiviert statt gelöscht');
+do $$ begin
+  perform public.leanix_apply((select org from ctx), '[]');
+  raise exception 'TEST FEHLGESCHLAGEN: leerer Abgleich hätte alles archiviert';
+exception when raise_exception then
+  if sqlerrm like 'TEST FEHLGESCHLAGEN%' then raise; end if;
+end $$;
+
+-- Nutzer: gemasterte Felder gesperrt, lokale Felder frei
+reset role;
+set local role authenticated;
+select pg_temp.login('11111111-1111-1111-1111-111111111111');
+do $$ begin
+  update public.assets set name = 'Umbenannt' where external_id = 'fs-app-1';
+  raise exception 'TEST FEHLGESCHLAGEN: Name eines LeanIX-Systems geändert';
+exception when insufficient_privilege then null; end $$;
+do $$ begin
+  update public.assets set archived_at = null where external_id = 'fs-app-2';
+  raise exception 'TEST FEHLGESCHLAGEN: Archivierung durch Nutzer geändert';
+exception when insufficient_privilege then null; end $$;
+do $$ begin
+  delete from public.assets where external_id = 'fs-app-1';
+  raise exception 'TEST FEHLGESCHLAGEN: LeanIX-System gelöscht';
+exception when insufficient_privilege then null; end $$;
+do $$ begin
+  insert into public.assets (org_id, name, source, external_id) select org, 'Fake', 'leanix', 'fs-x' from ctx;
+  raise exception 'TEST FEHLGESCHLAGEN: LeanIX-System manuell angelegt';
+exception when insufficient_privilege then null; end $$;
+update public.assets set environment = 'staging', data_classification = 'internal' where external_id = 'fs-app-1';
+update public.assets set criticality = 'high' where external_id = 'fs-itc-1';
+select pg_temp.check((select environment = 'staging' from public.assets where external_id = 'fs-app-1'), 'Umgebung im Tool pflegbar');
+select pg_temp.check((select criticality = 'high' from public.assets where external_id = 'fs-itc-1'), 'Kritikalität einer IT Component im Tool pflegbar');
 
 -- Anonym: kein Zugriff
 reset role;

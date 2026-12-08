@@ -1,14 +1,15 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Pencil, Trash2 } from 'lucide-react'
+import { ArrowLeft, ExternalLink, Pencil, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useOrg } from '../lib/org'
 import { unwrap, useAsync } from '../lib/useAsync'
 import type { Asset, CryptoAsset, QuantumStatus } from '../lib/types'
-import { assetKindLabel, assetTypeLabel, classificationLabel, environmentLabel, errorMessage, fmtDate, quantumLabel } from '../lib/labels'
-import { Button, Card, DefinitionList, EmptyState, ErrorBox, PageHeader, QuantumBadge, RiskScore, SeverityBadge, Spinner, Table, Tag, Td, Th } from '../components/ui'
+import { assetKindLabel, assetTypeLabel, classificationLabel, environmentLabel, errorMessage, fmtDate, lifecycleLabel, quantumLabel } from '../lib/labels'
+import { Button, Card, DefinitionList, EmptyState, ErrorBox, Notice, PageHeader, QuantumBadge, RiskScore, SeverityBadge, Spinner, Table, Tag, Td, Th } from '../components/ui'
 import { StackedBar } from '../components/charts'
 import { AssetForm } from '../components/AssetForm'
+import { LeanixBadge } from '../components/LeanixBadge'
 import { detailOf } from './Inventory'
 import { quantumColor } from './Dashboard'
 
@@ -35,6 +36,7 @@ export function AssetDetailPage() {
   if (loading && !data) return <Spinner />
   if (!data) return <ErrorBox error={loadError ?? 'Nicht gefunden'} />
   const { asset, crypto } = data
+  const fromLeanix = asset.source === 'leanix'
   const qCount = crypto.reduce<Record<string, number>>((acc, c) => ((acc[c.quantum_status] = (acc[c.quantum_status] ?? 0) + 1), acc), {})
 
   return (
@@ -43,18 +45,29 @@ export function AssetDetailPage() {
       <PageHeader title={asset.name} subtitle={`${assetKindLabel[asset.kind]} · ${environmentLabel[asset.environment]}`}
         actions={<>
           {canWrite && <Button onClick={() => setEditing(true)}><Pencil className="size-4" />Bearbeiten</Button>}
-          {canAdmin && <Button variant="danger" onClick={remove}><Trash2 className="size-4" />Löschen</Button>}
+          {canAdmin && !fromLeanix && <Button variant="danger" onClick={remove}><Trash2 className="size-4" />Löschen</Button>}
         </>} />
       <ErrorBox error={error} />
+      {fromLeanix && (
+        <Notice>
+          <span className="mr-2 inline-block align-middle"><LeanixBadge asset={asset} /></span>
+          Stammdaten (Name, Beschreibung, Owner, Lifecycle{asset.mastered_fields.includes('criticality') ? ', Kritikalität' : ''} …) werden in LeanIX gepflegt und nachts abgeglichen.
+          Umgebung, Datenklassifizierung und Krypto-Daten pflegen Sie hier.
+          {asset.external_url && <> <a href={asset.external_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium underline">Factsheet öffnen<ExternalLink className="size-3" /></a></>}
+          {asset.archived_at && <> Das Factsheet ist in LeanIX archiviert oder gelöscht ({fmtDate(asset.archived_at)}).</>}
+        </Notice>
+      )}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
         <Card title="Stammdaten" className="xl:col-span-2">
           <DefinitionList items={[
             ['Datenklassifizierung', classificationLabel[asset.data_classification]],
             ['Geschäftskritikalität', <SeverityBadge severity={asset.criticality} />],
             ['Owner', asset.owner], ['Geschäftsbereich', asset.business_unit],
+            ['Lifecycle (LeanIX)', asset.lifecycle ? (lifecycleLabel[asset.lifecycle] ?? asset.lifecycle) : null],
             ['Hostname', asset.hostname ? <span className="font-mono text-xs">{asset.hostname}</span> : null],
             ['Tags', asset.tags.length ? <span className="flex flex-wrap gap-1">{asset.tags.map((t) => <Tag key={t}>{t}</Tag>)}</span> : null],
             ['Beschreibung', asset.description], ['Angelegt', fmtDate(asset.created_at)],
+            ['Zuletzt aus LeanIX abgeglichen', asset.synced_at ? fmtDate(asset.synced_at, true) : null],
           ]} />
         </Card>
         <Card title="Quantenstatus">

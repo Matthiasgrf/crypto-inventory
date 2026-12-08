@@ -11,6 +11,7 @@ Was es kann:
 - **Quantum-Readiness**: Einstufung jedes Krypto-Assets (quantensicher, hybrid, quantenverwundbar). Daraus entsteht ein priorisiertes Migrations-Backlog P1–P3 mit Zielalgorithmen (ML-KEM, ML-DSA, SLH-DSA) und Fristen nach NIST IR 8547 und CNSA 2.0.
 - **Findings-Workflow**: Status, Zuständige, Fälligkeit, Notizen und Risikoakzeptanz.
 - **CycloneDX 1.6 CBOM**: Import und Export, außerdem CSV-Export.
+- **LeanIX-Integration**: IT-Systeme (Applications, IT Components) werden aus LeanIX importiert und nachts abgeglichen. LeanIX bleibt führend für die Stammdaten, die Kryptografie wird im Tool gepflegt.
 - **Mandantenfähig**: Organisationen mit den Rollen Owner, Admin, Analyst und Viewer, Einladungen per E-Mail und ein vollständiges Audit-Log.
 - **Login ist Pflicht**: Supabase Auth mit E-Mail und Passwort, Registrierung und Passwort-Reset.
 
@@ -178,6 +179,45 @@ npm run scan -- tls example.com --upload --org <organisations-id>
 ```
 
 Erneute Scans aktualisieren bestehende Einträge, es entstehen keine Duplikate. Behobene Schwachstellen werden automatisch als *resolved* markiert.
+
+## LeanIX-Integration
+
+IT-Systeme lassen sich aus SAP LeanIX importieren. **LeanIX bleibt führend für die Stammdaten**, das Tool pflegt die Kryptografie.
+
+| Feld | Gepflegt in |
+|---|---|
+| Name, Beschreibung, Owner (Subscription „Responsible“), Lifecycle, Tags, Art (aus Typ und Kategorie) | LeanIX, im Tool gesperrt |
+| Geschäftskritikalität (Business Criticality) und Geschäftsbereich (User Groups), nur bei Applications | LeanIX, im Tool gesperrt |
+| Kritikalität von IT Components, Umgebung, Datenklassifizierung, Hostname | Tool |
+| Krypto-Assets, Findings, Quantum-Readiness | Tool |
+
+Die Sperre setzt die Datenbank durch (Trigger `assets_protect_leanix`): Gemasterte Felder lassen sich nicht ändern, und LeanIX-Systeme lassen sich im Tool nicht löschen. Factsheets, die in LeanIX archiviert oder gelöscht werden, werden im Tool als *archiviert* markiert und nicht gelöscht, damit ihre Krypto-Historie erhalten bleibt. Gibt es bereits ein lokal angelegtes IT-Asset mit gleichem Namen, wird es mit dem Factsheet verknüpft und übernommen, seine Krypto-Daten bleiben erhalten.
+
+**Einrichtung**
+
+1. In LeanIX unter *Administration → Technical Users* einen technischen Nutzer anlegen. Die Rolle *Viewer* genügt, weil nur gelesen wird. Den API-Token kopieren.
+2. In der App unter *Einstellungen → LeanIX-Integration* (nur Admins) eintragen:
+   - die Instanz-Adresse, z. B. `https://eu-10.leanix.net` (der Host aus der LeanIX-URL im Browser)
+   - den API-Token
+   - die Factsheet-Typen
+3. Auf **„Jetzt synchronisieren“** klicken. Das Ergebnis jedes Laufs steht im Protokoll darunter.
+
+Der Token wird verschlüsselt im Supabase Vault gespeichert und ist im Browser nicht lesbar. Der Abgleich läuft in der Edge Function `supabase/functions/leanix-sync`, als Adresse sind nur `https://*.leanix.net` zugelassen.
+
+**Nächtlicher Abgleich**
+
+Im Projekt crypto-manager ist das bereits eingerichtet. Für ein neues Projekt wird zuerst die Edge Function deployt:
+
+```bash
+supabase functions deploy leanix-sync --no-verify-jwt
+```
+
+Danach im SQL-Editor die Projekt-URL im Vault ablegen und den Job anlegen. Das Cron-Geheimnis legt die Migration selbst an.
+
+```sql
+select vault.create_secret('https://<projekt>.supabase.co', 'project_url');
+select cron.schedule('leanix-nightly', '17 2 * * *', $$select public.leanix_sync_all()$$);
+```
 
 ## Policy-Engine
 
