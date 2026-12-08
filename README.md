@@ -1,0 +1,217 @@
+# CryptoInventory
+
+Enterprise-Kryptografie-Inventar mit Post-Quanten-Readiness – ein CBOM-Werkzeug (Cryptography Bill of Materials) in der Art von IBM Guardium Cryptography Manager, Keyfactor AgileSec oder SandboxAQ AQtive Guard.
+
+Was es kann:
+
+- **Discovery**: TLS-Endpunkte, Quellcode und Dateisysteme scannen. Zertifikate, CycloneDX-CBOMs und CSV-Listen importieren.
+- **Inventar**: Algorithmen, Zertifikate, Schlüssel, Secrets, Protokolle und Bibliotheken, jeweils einem IT-Asset zugeordnet. Algorithmusnamen werden normalisiert, und bei erneuten Scans werden doppelte Einträge zusammengeführt.
+- **Policy-Engine** in der Datenbank: 30 vordefinierte Regeln, zum Beispiel für veraltete Algorithmen, schwache Schlüssellängen, alte TLS-Versionen, ablaufende Zertifikate, die Schlüsselrotation, CNSA 2.0 und HNDL. Eigene Regeln legt man mit einem Bedingungs-Editor an. Findings werden automatisch erzeugt und wieder geschlossen.
+- **Risikobewertung** pro Krypto-Asset und pro IT-Asset (0–100). Dabei zählen auch Umgebung, Kritikalität und Datenklassifizierung.
+- **Quantum-Readiness**: Einstufung jedes Krypto-Assets (quantensicher, hybrid, quantenverwundbar). Daraus entsteht ein priorisiertes Migrations-Backlog P1–P3 mit Zielalgorithmen (ML-KEM, ML-DSA, SLH-DSA) und Fristen nach NIST IR 8547 und CNSA 2.0.
+- **Findings-Workflow**: Status, Zuständige, Fälligkeit, Notizen und Risikoakzeptanz.
+- **CycloneDX 1.6 CBOM**: Import und Export, außerdem CSV-Export.
+- **Mandantenfähig**: Organisationen mit den Rollen Owner, Admin, Analyst und Viewer, Einladungen per E-Mail und ein vollständiges Audit-Log.
+- **Login ist Pflicht**: Supabase Auth mit E-Mail und Passwort, Registrierung und Passwort-Reset.
+
+## Architektur
+
+```
+┌────────────────────┐      ┌──────────────────────────────────────────────┐
+│ Web-App (React/Vite)│◀────▶│ Supabase                                      │
+│  Dashboard, Inventar│ JWT  │  Auth (E-Mail/Passwort)                       │
+│  Findings, Quantum  │      │  Postgres + Row Level Security pro Org        │
+│  Discovery, Policies│      │   ├─ Trigger: Normalisierung & PQC-Einstufung │
+└────────────────────┘      │   ├─ Policy-Engine (PL/pgSQL) → findings      │
+┌────────────────────┐      │   ├─ Risiko-Score, Audit-Log                  │
+│ CLI-Scanner (Node)  │─────▶│   └─ RPCs: create_organization, dashboard_stats│
+│  tls | code | fs    │      └──────────────────────────────────────────────┘
+└────────────────────┘
+        │ CycloneDX-CBOM (Datei) ──▶ Upload in der Web-App
+```
+
+Die gesamte Geschäftslogik liegt in der Datenbank. Damit gelten für Web-App, CLI und eigene Integrationen über die Supabase-API dieselben Regeln. Auch die Sicherheitsprüfungen sitzen dort: RLS und spaltengenaue Rechte. Spalten wie `risk_score`, `quantum_status` und `normalized_algorithm` kann ein Client nicht selbst setzen.
+
+| Verzeichnis | Inhalt |
+|---|---|
+| `supabase/migrations/` | Schema, RLS, Policy-Engine, Standardregeln, RPCs, Grants |
+| `supabase/tests/engine_test.sql` | Integrationstest der Engine (läuft in einer Transaktion mit Rollback) |
+| `src/` | Web-App (React 19, React Router 7, Tailwind 4) |
+| `src/shared/` | Gemeinsamer Code für Web und CLI: Algorithmus-Parser, CBOM-Konvertierung, Importer |
+| `scanner/` | CLI-Scanner ohne weitere Abhängigkeiten, mit Tests |
+
+## Einrichtung
+
+Voraussetzung ist Node.js 20 oder neuer.
+
+```bash
+npm install
+```
+
+```bash
+cp .env.example .env
+```
+
+In `.env` werden die Projekt-URL und der Publishable Key eingetragen. Beide stehen im Supabase-Dashboard unter *Project Settings → API*.
+
+```
+VITE_SUPABASE_URL=https://<projekt>.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+```
+
+```bash
+npm run dev
+```
+
+Produktions-Build (liegt danach in `dist/`, das als statische Seite gehostet werden kann):
+
+```bash
+npm run build
+```
+
+### Hosting auf GitHub Pages
+
+Der Workflow `.github/workflows/pages.yml` testet und baut die App bei jedem Push auf `main` und veröffentlicht sie unter `https://<github-user>.github.io/<repo>/`. Manuell starten lässt er sich unter *Actions → Deploy to GitHub Pages → Run workflow*.
+
+1. Im Repository unter *Settings → Pages* als **Source „GitHub Actions“** wählen.
+2. Den Code nach `main` bringen. Der Workflow läuft dann automatisch.
+3. In Supabase unter *Authentication → URL Configuration* die Pages-Adresse als *Site URL* und als *Redirect URL* eintragen, z. B. `https://matthiasgrf.github.io/crypto-inventory/`.
+
+Supabase-URL und Publishable Key stehen als Standardwerte im Workflow. Sie lassen sich über Repository-Variablen `VITE_SUPABASE_URL` und `VITE_SUPABASE_PUBLISHABLE_KEY` überschreiben (*Settings → Secrets and variables → Actions → Variables*). Der Unterpfad wird über `BASE_PATH` gesetzt. Damit Deep Links wie `/crypto-inventory/findings` funktionieren, wird `index.html` als `404.html` mitveröffentlicht.
+
+Eine öffentlich erreichbare App heißt auch: Jeder kann sich registrieren und eine eigene, von anderen getrennte Organisation anlegen. Wer das nicht will, schaltet unter *Authentication → Sign In / Providers* die Option *Allow new users to sign up* ab und lädt Nutzer nur noch über die Einstellungen der App ein. Wer eingeladen ist, braucht dann ein Konto, das ein Admin im Supabase-Dashboard unter *Authentication → Users → Invite user* anlegt.
+
+### Datenbank
+
+Die Migrationen in `supabase/migrations/` sind im Projekt **crypto-manager** bereits eingespielt. Für ein neues Projekt verknüpft man es zuerst mit der Supabase CLI:
+
+```bash
+supabase link --project-ref <projekt-ref>
+```
+
+Danach spielt man die Migrationen ein:
+
+```bash
+supabase db push
+```
+
+Integrationstest der Engine, zum Beispiel mit `psql` oder im SQL-Editor. Der Test hinterlässt keine Daten:
+
+```bash
+psql "$DATABASE_URL" -f supabase/tests/engine_test.sql
+```
+
+### Einstellungen in Supabase Auth
+
+- **Authentication → URL Configuration**: Als *Site URL* die Adresse der Web-App eintragen, lokal `http://localhost:5173`. Dieselbe Adresse gehört auch zu den *Redirect URLs*, damit Bestätigungs- und Passwort-Reset-Links funktionieren.
+- **E-Mail-Bestätigung**: Standardmäßig ist sie aktiv. Neue Nutzer melden sich erst nach Klick auf den Bestätigungslink an. Für Tests kann sie unter *Authentication → Providers → Email* abgeschaltet werden.
+- Für den Produktivbetrieb empfiehlt sich ein eigener SMTP-Server (*Authentication → Emails*), weil der eingebaute Versand stark limitiert ist.
+
+### Tägliche Neubewertung (empfohlen)
+
+Ablaufdaten von Zertifikaten und das Schlüsselalter ändern sich mit der Zeit, auch ohne neuen Scan. Über die Erweiterung `pg_cron` (*Database → Extensions*) lässt sich eine tägliche Neubewertung einplanen:
+
+```sql
+select cron.schedule('reevaluate-crypto', '17 3 * * *', $$select public.reevaluate_all_orgs()$$);
+```
+
+## Bedienung
+
+1. **Registrieren und anmelden.** Danach eine Organisation anlegen, auf Wunsch mit Demodaten.
+2. **Discovery**: CBOM-, Zertifikats- (PEM/DER/CRT) oder CSV-Dateien hochladen, eine CSV-Vorlage gibt es auf der Seite. Alternativ den CLI-Scanner verwenden.
+3. **Dashboard / Inventar / Findings**: Ergebnisse auswerten und Findings zuweisen.
+4. **Quantum-Readiness**: das Migrations-Backlog priorisieren.
+5. **Policies**: Standardregeln ein- oder ausschalten und eigene Regeln anlegen. Jede Änderung bewertet das Inventar sofort neu.
+6. **Einstellungen**: Mitglieder einladen und Rollen vergeben. Hier steht auch die Organisations-ID für den CLI-Upload.
+
+### Rollen
+
+| Rolle | Lesen | Inventar und Findings bearbeiten | Policies, Mitglieder und Organisation verwalten |
+|---|:-:|:-:|:-:|
+| Viewer | ✓ | – | – |
+| Analyst | ✓ | ✓ | – |
+| Admin | ✓ | ✓ | ✓ (außer Owner verwalten) |
+| Owner | ✓ | ✓ | ✓ |
+
+Eine Organisation behält immer mindestens einen Owner. Wird jemand per E-Mail eingeladen, der noch kein Konto hat, wird er bei der Registrierung automatisch Mitglied.
+
+## CLI-Scanner
+
+```bash
+npm run scan -- tls example.com:443 intranet.local:8443 --enum-ciphers
+```
+
+```bash
+npm run scan -- code ./mein-repository
+```
+
+```bash
+npm run scan -- fs /etc/ssl --asset web-01 --env production
+```
+
+| Modus | Ermittelt |
+|---|---|
+| `tls` | TLS-Versionen (1.0–1.3), Cipher-Suites (mit `--enum-ciphers` vollständig), Schlüsselaustausch und angebotene Gruppen, einschließlich Test auf hybrides ML-KEM (X25519MLKEM768). Dazu Zertifikatskette, Signaturalgorithmus, Schlüssel und Laufzeit |
+| `code` | Krypto-Aufrufe in Java, Python, JS/TS, Go, C#, C/C++, PHP und Ruby (z. B. `Cipher.getInstance`, `hashlib`, `createHash`, `x509`, `RSA.generate`), hartkodierte Schlüssel, Krypto-Bibliotheken aus Manifesten wie package.json, pom.xml, requirements.txt und go.mod |
+| `fs` | Zertifikate, private Schlüssel, Keystores und SSH-Schlüssel im Dateisystem |
+
+Standardmäßig schreibt der Scanner eine CycloneDX-1.6-CBOM (`--out datei.json`), die man in der Web-App unter *Discovery* hochlädt. Mit `--upload` geht das Ergebnis direkt in die Datenbank. Dafür braucht der Scanner ein Konto mit Rolle Analyst oder höher:
+
+```bash
+export SUPABASE_URL=https://<projekt>.supabase.co
+```
+
+```bash
+export SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+```
+
+```bash
+export CRYPTOSCAN_EMAIL=scanner@firma.de
+```
+
+```bash
+export CRYPTOSCAN_PASSWORD=...
+```
+
+```bash
+npm run scan -- tls example.com --upload --org <organisations-id>
+```
+
+Erneute Scans aktualisieren bestehende Einträge, es entstehen keine Duplikate. Behobene Schwachstellen werden automatisch als *resolved* markiert.
+
+## Policy-Engine
+
+Eine Regel besteht aus einem Asset-Typ, einem Schweregrad und einer Liste von Bedingungen, die alle zutreffen müssen (UND-Verknüpfung). Ein Beispiel:
+
+```json
+[
+  { "field": "primitive", "op": "in", "value": ["pke", "key-agree", "kem"] },
+  { "field": "quantum_status", "op": "eq", "value": "quantum_vulnerable" },
+  { "field": "data_classification", "op": "in", "value": ["confidential", "restricted"] }
+]
+```
+
+- **Operatoren**: `eq`, `neq`, `in`, `not_in`, `lt`, `lte`, `gt`, `gte`, `matches`, `not_matches` (Regex, ohne Groß-/Kleinschreibung), `exists`, `not_exists`.
+- **Felder**: alle Spalten von `crypto_assets`, Pfade in `properties` (z. B. `properties.key_exchange`) und berechnete Felder: `days_to_expiry`, `validity_days`, `key_age_days`, `days_since_seen`, `asset_environment`, `asset_kind`, `asset_criticality` und `data_classification`.
+- **Risiko-Score**: Gewicht des schwersten offenen Findings (kritisch 90, hoch 70, mittel 45, niedrig 20, info 5), plus 5 für jedes weitere offene Finding, höchstens 100.
+
+## Tests
+
+```bash
+npm test
+```
+
+Das sind die Unit- und Integrationstests von Scanner und Shared-Code, darunter ein echter lokaler TLS-Server.
+
+```bash
+npm run typecheck
+```
+
+`supabase/tests/engine_test.sql` prüft die Datenbank-Engine: Normalisierung, Findings, automatische Auflösung, Rechte, Mandantentrennung und Owner-Schutz.
+
+## Sicherheitshinweise
+
+- Alle Tabellen haben RLS. Der anonyme Zugriff (`anon`) hat keinerlei Rechte.
+- Der Supabase Security Advisor meldet `authenticated_security_definer_function_executable` für die RPCs. Das ist so gewollt: Diese Funktionen prüfen die Berechtigung selbst (`can_write`, `can_admin`, Mitgliedschaft).
+- Private Schlüssel werden **nie** gespeichert. Der Scanner erfasst nur Fundort, Typ und Schlüssellänge.
+- Der Publishable Key darf im Frontend stehen. Den `service_role`-Key niemals in die Web-App oder in `.env` eintragen.
