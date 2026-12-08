@@ -1,0 +1,9 @@
+node_modules
+dist
+.env
+.env.local
+*.log
+cbom*.json
+!scanner/test/fixtures/*.json
+.DS_Store
+tsconfig.tsbuildinfo
