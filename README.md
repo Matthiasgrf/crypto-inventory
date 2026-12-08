@@ -6,11 +6,12 @@ Was es kann:
 
 - **Discovery**: TLS-Endpunkte, Quellcode und Dateisysteme scannen. Zertifikate, CycloneDX-CBOMs und CSV-Listen importieren.
 - **Inventar**: Algorithmen, Zertifikate, Schlüssel, Secrets, Protokolle und Bibliotheken, jeweils einem IT-Asset zugeordnet. Algorithmusnamen werden normalisiert, und bei erneuten Scans werden doppelte Einträge zusammengeführt.
-- **Policy-Engine** in der Datenbank: 30 vordefinierte Regeln, zum Beispiel für veraltete Algorithmen, schwache Schlüssellängen, alte TLS-Versionen, ablaufende Zertifikate, die Schlüsselrotation, CNSA 2.0 und HNDL. Eigene Regeln legt man mit einem Bedingungs-Editor an. Findings werden automatisch erzeugt und wieder geschlossen.
+- **Policy-Engine** in der Datenbank: 31 vordefinierte Regeln, zum Beispiel für veraltete Algorithmen, schwache Schlüssellängen, alte TLS-Versionen, ablaufende Zertifikate, die Schlüsselrotation, CNSA 2.0 und HNDL. Eigene Regeln legt man mit einem Bedingungs-Editor an. Findings werden automatisch erzeugt und wieder geschlossen.
 - **Risikobewertung** pro Krypto-Asset und pro IT-Asset (0–100). Dabei zählen auch Umgebung, Kritikalität und Datenklassifizierung.
 - **Quantum-Readiness**: Einstufung jedes Krypto-Assets (quantensicher, hybrid, quantenverwundbar). Daraus entsteht ein priorisiertes Migrations-Backlog P1–P3 mit Zielalgorithmen (ML-KEM, ML-DSA, SLH-DSA) und Fristen nach NIST IR 8547 und CNSA 2.0.
 - **Findings-Workflow**: Status, Zuständige, Fälligkeit, Notizen und Risikoakzeptanz.
 - **CycloneDX 1.6 CBOM**: Import und Export, außerdem CSV-Export.
+- **migrate-post-quantum**: Die `findings.json` des Agent-Skills [migrate-post-quantum](https://github.com/Factory-AI/migrate-post-quantum) wird importiert. Seine bestätigten Befunde werden mit Schwere, HNDL-Exposition, Blast Radius und Migrationsweg zu Findings.
 - **LeanIX-Integration**: IT-Systeme (Applications, IT Components) werden aus LeanIX importiert und nachts abgeglichen. LeanIX bleibt führend für die Stammdaten, die Kryptografie wird im Tool gepflegt.
 - **Mandantenfähig**: Organisationen mit den Rollen Owner, Admin, Analyst und Viewer, Einladungen per E-Mail und ein vollständiges Audit-Log.
 - **Login ist Pflicht**: Supabase Auth mit E-Mail und Passwort, Registrierung und Passwort-Reset.
@@ -155,6 +156,7 @@ npm run scan -- fs /etc/ssl --asset web-01 --env production
 | `tls` | TLS-Versionen (1.0–1.3), Cipher-Suites (mit `--enum-ciphers` vollständig), Schlüsselaustausch und angebotene Gruppen, einschließlich Test auf hybrides ML-KEM (X25519MLKEM768). Dazu Zertifikatskette, Signaturalgorithmus, Schlüssel und Laufzeit |
 | `code` | Krypto-Aufrufe in Java, Python, JS/TS, Go, C#, C/C++, PHP und Ruby (z. B. `Cipher.getInstance`, `hashlib`, `createHash`, `x509`, `RSA.generate`), hartkodierte Schlüssel, Krypto-Bibliotheken aus Manifesten wie package.json, pom.xml, requirements.txt und go.mod |
 | `fs` | Zertifikate, private Schlüssel, Keystores und SSH-Schlüssel im Dateisystem |
+| `mpq` | Keine eigene Suche: übernimmt die `findings.json` von migrate-post-quantum (siehe unten) |
 
 Standardmäßig schreibt der Scanner eine CycloneDX-1.6-CBOM (`--out datei.json`), die man in der Web-App unter *Discovery* hochlädt. Mit `--upload` geht das Ergebnis direkt in die Datenbank. Dafür braucht der Scanner ein Konto mit Rolle Analyst oder höher:
 
@@ -179,6 +181,24 @@ npm run scan -- tls example.com --upload --org <organisations-id>
 ```
 
 Erneute Scans aktualisieren bestehende Einträge, es entstehen keine Duplikate. Behobene Schwachstellen werden automatisch als *resolved* markiert.
+
+## Import aus migrate-post-quantum
+
+[migrate-post-quantum](https://github.com/Factory-AI/migrate-post-quantum) ist ein Agent-Skill (z. B. für Claude Code oder Factory Droid). Er untersucht Repositories, Systeme und Hersteller auf quantenanfällige Kryptografie und bewertet jeden Befund. Seine `findings.json` übernimmt das Tool so:
+
+- **Hochladen**: in der Web-App unter *Discovery → PQC-Audit (migrate-post-quantum)*. Eine `findings.json` im CBOM-Feld wird ebenfalls erkannt. Alternativ per CLI:
+
+  ```bash
+  npm run scan -- mpq ./findings.json --upload --org <organisations-id>
+  ```
+
+- **Abbildung**: Jeder Befund wird ein Krypto-Asset beim IT-Asset seines Scopes (Repository → Repository, System → Anwendung, Hersteller → Cloud-Service, Abhängigkeit → Sonstiges). Ein bestehendes IT-Asset mit gleichem Namen, etwa aus LeanIX, wird wiederverwendet. Algorithmus, Primitiv und Schlüssellänge kommen aus `asset`, die Fundstelle aus dem ersten Nachweis. Die vollständige Bewertung steht unter `properties.mpq` und erscheint auf der Detailseite.
+- **Findings**: Die Standardregel `MPQ-FINDING` erzeugt für jeden bestätigten (`confirmed`) und nicht behobenen Befund ein Finding. Titel, Schwere (`informational` → info) und Maßnahme (Ziel, Vorgehen, Schritte, Blocker, Übergangslösung) übernimmt sie aus dem Befund. Meldet der Skill später `remediation_status: remediated`, schließt sich das Finding beim nächsten Import automatisch.
+- **Filter**: `rejected` wird nie übernommen. `needs_validation` nur auf Wunsch (Häkchen bzw. `--include-unvalidated`), dann ohne MPQ-Finding.
+- **Erneute Importe** aktualisieren die Einträge über den `fingerprint` des Befunds, auch wenn sich Titel oder Fundstelle ändern.
+- Die übrigen Regeln (z. B. `PQC-VULNERABLE`, `PQC-HNDL`) bewerten die importierten Krypto-Assets zusätzlich. Wer nur die Sicht des Skills will, deaktiviert sie unter *Richtlinien*.
+
+Regeln können generell Titel, Maßnahme und Schwere aus dem Datensatz lesen (`policy_rules.title_field`, `remediation_field`, `severity_field`, jeweils ein Punkt-Pfad wie `properties.mpq.title`).
 
 ## LeanIX-Integration
 

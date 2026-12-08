@@ -180,6 +180,41 @@ update public.assets set criticality = 'high' where external_id = 'fs-itc-1';
 select pg_temp.check((select environment = 'staging' from public.assets where external_id = 'fs-app-1'), 'Umgebung im Tool pflegbar');
 select pg_temp.check((select criticality = 'high' from public.assets where external_id = 'fs-itc-1'), 'Kritikalität einer IT Component im Tool pflegbar');
 
+-- migrate-post-quantum: Bewertung des Skills wird zum Finding
+select pg_temp.check(exists (select 1 from public.policy_rules where code = 'MPQ-FINDING' and severity_field is not null), 'MPQ-Regel angelegt');
+insert into public.crypto_assets (org_id, asset_id, asset_type, name, algorithm, primitive, key_size, source, properties, dedup_key)
+  select org, asset, 'algorithm', 'RSA-2048 JWT signing', 'RSA', 'signature', 2048, 'migrate-post-quantum',
+    '{"mpq":{"fingerprint":"fp1","verdict":"confirmed","title":"JWT tokens signed with RS256","severity":"high","remediation_status":"open","remediation":"Ziel: ML-DSA-65."}}', 'mpq1' from ctx;
+insert into public.crypto_assets (org_id, asset_id, asset_type, name, algorithm, source, properties, dedup_key)
+  select org, asset, 'algorithm', 'unsicherer Fund', 'ECDH', 'migrate-post-quantum',
+    '{"mpq":{"fingerprint":"fp2","verdict":"needs_validation","title":"X","severity":"high","remediation_status":"open"}}', 'mpq2' from ctx;
+select pg_temp.check((
+  select f.title = 'JWT tokens signed with RS256' and f.severity = 'high' and f.remediation = 'Ziel: ML-DSA-65.' and f.status = 'open'
+  from public.findings f join public.policy_rules r on r.id = f.rule_id join public.crypto_assets c on c.id = f.crypto_asset_id
+  where r.code = 'MPQ-FINDING' and c.dedup_key = 'mpq1'), 'MPQ-Finding mit Titel, Schwere und Maßnahme aus dem Befund');
+select pg_temp.check(not exists (select 1 from public.findings f join public.policy_rules r on r.id = f.rule_id join public.crypto_assets c on c.id = f.crypto_asset_id
+  where r.code = 'MPQ-FINDING' and c.dedup_key = 'mpq2'), 'needs_validation erzeugt kein MPQ-Finding');
+-- Neubewertung durch den Skill: Schwere sinkt, Finding bleibt dasselbe
+update public.crypto_assets set properties = jsonb_set(properties, '{mpq,severity}', '"info"') where dedup_key = 'mpq1';
+select pg_temp.check((select count(*) = 1 and bool_and(f.severity = 'info' and f.status = 'open')
+  from public.findings f join public.policy_rules r on r.id = f.rule_id join public.crypto_assets c on c.id = f.crypto_asset_id
+  where r.code = 'MPQ-FINDING' and c.dedup_key = 'mpq1'), 'MPQ-Schwere wird übernommen, kein zweites Finding');
+-- Ungültige Schwere -> Regelschwere
+update public.crypto_assets set properties = jsonb_set(properties, '{mpq,severity}', '"bogus"') where dedup_key = 'mpq1';
+select pg_temp.check((select f.severity = 'medium' from public.findings f join public.policy_rules r on r.id = f.rule_id join public.crypto_assets c on c.id = f.crypto_asset_id
+  where r.code = 'MPQ-FINDING' and c.dedup_key = 'mpq1'), 'ungültige Schwere fällt auf die Regelschwere zurück');
+-- Laut Skill behoben -> Finding schließt automatisch
+update public.crypto_assets set properties = jsonb_set(properties, '{mpq,remediation_status}', '"remediated"') where dedup_key = 'mpq1';
+select pg_temp.check((select f.status = 'resolved' from public.findings f join public.policy_rules r on r.id = f.rule_id join public.crypto_assets c on c.id = f.crypto_asset_id
+  where r.code = 'MPQ-FINDING' and c.dedup_key = 'mpq1'), 'behobener MPQ-Befund schließt das Finding');
+-- Regeln ohne *_field verhalten sich unverändert
+select pg_temp.check((select f.title = r.name from public.findings f join public.policy_rules r on r.id = f.rule_id join public.crypto_assets c on c.id = f.crypto_asset_id
+  where r.code = 'WEAK-RSA-2048' and c.dedup_key = 'mpq1'), 'Standardregeln nutzen weiter den Regelnamen');
+do $$ begin
+  perform public.seed_mpq_policies((select org from ctx));
+  raise exception 'TEST FEHLGESCHLAGEN: seed_mpq_policies für Nutzer aufrufbar';
+exception when insufficient_privilege then null; end $$;
+
 -- Anonym: kein Zugriff
 reset role;
 set local role anon;
