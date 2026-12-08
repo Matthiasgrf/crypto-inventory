@@ -63,6 +63,8 @@ export interface Finding {
   status: FindingStatus; title: string; remediation: string | null; assignee: string | null
   due_date: string | null; notes: string | null; first_detected: string; last_detected: string
   resolved_at: string | null; updated_at: string
+  /** Status laut Quelle (z. B. accepted_risk aus migrate-post-quantum) */
+  source_status?: string | null
   crypto_assets?: Pick<CryptoAsset, 'id' | 'name' | 'asset_type' | 'algorithm' | 'location' | 'quantum_status'> & { assets?: Pick<Asset, 'id' | 'name' | 'environment'> | null }
   policy_rules?: Pick<PolicyRule, 'code' | 'category' | 'reference' | 'description'>
 }

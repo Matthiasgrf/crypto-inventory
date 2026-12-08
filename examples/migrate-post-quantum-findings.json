@@ -1,0 +1,317 @@
+[
+  {
+    "fingerprint": "online-banking-portal:key_exchange:ecdhe-p256:banking.example.com-443",
+    "verdict": "confirmed",
+    "title": "Öffentlicher TLS-Endpunkt nutzt nur klassisches ECDHE (P-256)",
+    "description": "banking.example.com:443 handelt TLS 1.3 ausschließlich mit secp256r1 und X25519 aus. Die hybride Gruppe X25519MLKEM768 wird nicht angeboten.",
+    "scope": { "kind": "system", "name": "Online-Banking Portal", "unit": "sys-online-banking" },
+    "asset": { "family": "ECDH", "algorithm": "ECDHE P-256", "parameters": "secp256r1", "key_bits": 256, "function": "key_exchange", "protocol": "TLS 1.3", "quantum_status": "vulnerable" },
+    "evidence": [
+      { "kind": "observation", "ref": "banking.example.com:443", "description": "ServerHello wählt secp256r1; Angebot von X25519MLKEM768 wird ignoriert.", "method": "openssl s_client -connect banking.example.com:443 -groups X25519MLKEM768:secp256r1", "live": true, "observed_at": "2026-12-01" },
+      { "kind": "config", "repository": "infra-loadbalancer", "ref": "haproxy/banking.cfg", "line": 31, "description": "ssl-default-bind-curves secp256r1:x25519" }
+    ],
+    "evidence_level": "live",
+    "on_by_default": true,
+    "control": "configuration",
+    "confidence": "high",
+    "blast_radius": { "reach": "single_system", "what_falls_next": [], "stays_isolated": ["Interne Backend-Kommunikation"], "rationale": "Betroffen ist nur der Sitzungsschlüssel dieses Endpunkts." },
+    "exposure": { "harvest_now_decrypt_later": "yes", "data_lifetime": "long", "key_lifetime": "ephemeral", "reachability": "public", "rationale": "Kontodaten und Transaktionen bleiben über 10 Jahre schutzbedürftig; der Verkehr kann heute mitgeschnitten werden." },
+    "severity": { "level": "high", "rationale": "Öffentlich erreichbar, langlebige vertrauliche Daten, Harvest-now-decrypt-later möglich." },
+    "migration": {
+      "target": ["X25519MLKEM768"],
+      "approach": "enable_hybrid",
+      "steps": ["HAProxy auf eine OpenSSL-3.5-Basis aktualisieren", "X25519MLKEM768 als erste Gruppe in ssl-default-bind-curves eintragen", "Mit openssl s_client prüfen, dass die hybride Gruppe ausgehandelt wird"],
+      "blockers": [],
+      "effort": "small",
+      "references": ["draft-ietf-tls-ecdhe-mlkem", "NIST IR 8547"]
+    },
+    "remediation_status": "approved",
+    "found_by": "tls-scout"
+  },
+  {
+    "fingerprint": "payment-gateway:key_exchange:rsa-kex:partner-mtls",
+    "verdict": "confirmed",
+    "title": "Partner-Schnittstelle erlaubt TLS-1.2-RSA-Schlüsseltransport",
+    "description": "Der mTLS-Endpunkt für Acquirer-Partner akzeptiert TLS_RSA_WITH_AES_128_GCM_SHA256. Der Sitzungsschlüssel wird mit dem RSA-2048-Serverschlüssel verschlüsselt.",
+    "scope": { "kind": "system", "name": "Payment Gateway", "unit": "sys-payment-gateway" },
+    "asset": { "family": "RSA", "algorithm": "RSA-2048 key transport", "key_bits": 2048, "function": "public_key_encryption", "protocol": "TLS 1.2", "quantum_status": "vulnerable" },
+    "evidence": [
+      { "kind": "observation", "ref": "pay.example.com:8443", "description": "Cipher-Suite TLS_RSA_WITH_AES_128_GCM_SHA256 wird akzeptiert.", "method": "nmap --script ssl-enum-ciphers -p 8443 pay.example.com", "live": true, "observed_at": "2026-12-01" }
+    ],
+    "evidence_level": "live",
+    "on_by_default": true,
+    "control": "configuration",
+    "confidence": "high",
+    "blast_radius": { "reach": "multiple_systems", "what_falls_next": ["Alle mitgeschnittenen Partnersitzungen seit Schlüsselerzeugung"], "stays_isolated": ["Kartendaten im HSM"], "rationale": "Ein einziger statischer RSA-Schlüssel schützt alle Sitzungen; ohne Forward Secrecy." },
+    "exposure": { "harvest_now_decrypt_later": "yes", "data_lifetime": "long", "key_lifetime": "long", "reachability": "partner", "rationale": "Zahlungsdaten über ein Partnernetz; der Schlüssel ist drei Jahre gültig." },
+    "severity": { "level": "high", "rationale": "Statischer RSA-Schlüsseltransport ohne Forward Secrecy für Zahlungsdaten.", "raised_by_blast_radius": true },
+    "migration": {
+      "target": ["TLS 1.3 mit X25519MLKEM768"],
+      "approach": "change_configuration",
+      "steps": ["Partner über die Abschaltung der RSA-Suites informieren", "TLS 1.2 auf ECDHE-Suites beschränken", "TLS 1.3 mit X25519MLKEM768 aktivieren"],
+      "blockers": ["Zwei Partner unterstützen nur TLS 1.2"],
+      "stopgap": { "change": "RSA-Suites deaktivieren, nur ECDHE zulassen", "reason": "Liefert sofort Forward Secrecy, bis alle Partner TLS 1.3 sprechen." },
+      "effort": "medium"
+    },
+    "remediation_status": "in_progress",
+    "found_by": "tls-scout"
+  },
+  {
+    "fingerprint": "kunden-api:signature:rs256:src/auth/jwt.ts",
+    "verdict": "confirmed",
+    "title": "Access-Tokens der Kunden-API werden mit RS256 signiert",
+    "description": "Alle JWT-Access-Tokens werden mit RSASSA-PKCS1-v1_5 und SHA-256 signiert. Der Signaturschlüssel ist zwei Jahre gültig.",
+    "scope": { "kind": "repository", "name": "Kunden-API", "unit": "repo-kunden-api" },
+    "asset": { "family": "RSA", "algorithm": "RSASSA-PKCS1-v1_5 with SHA-256", "key_bits": 2048, "function": "signature", "protocol": "JWT", "quantum_status": "vulnerable" },
+    "evidence": [
+      { "kind": "source", "ref": "src/auth/jwt.ts", "line": 42, "description": "jwt.sign(payload, privateKey, { algorithm: 'RS256', expiresIn: '15m' })" },
+      { "kind": "config", "ref": "deploy/secrets/jwks.yaml", "line": 7, "description": "kty: RSA, n: 2048 Bit, rotation: 730d" }
+    ],
+    "evidence_level": "code",
+    "on_by_default": true,
+    "control": "first_party",
+    "confidence": "high",
+    "blast_radius": { "reach": "multiple_systems", "what_falls_next": ["Mobile App", "Partner-Portal", "Interne Admin-Konsole"], "stays_isolated": ["Batch-Jobs mit eigenem Client-Zertifikat"], "rationale": "Drei Dienste vertrauen dem JWKS-Schlüssel; ein gefälschter Token öffnet alle." },
+    "exposure": { "harvest_now_decrypt_later": "not_applicable", "data_lifetime": "short", "key_lifetime": "long", "reachability": "public", "rationale": "Signaturen lassen sich nicht nachträglich entschlüsseln; Risiko erst mit einem Quantencomputer, dann aber Token-Fälschung." },
+    "severity": { "level": "medium", "rationale": "Signatur mit langlebigem Schlüssel, aber kein Harvest-now-decrypt-later.", "adjusted_by_threat_profile": true, "base_level": "high" },
+    "migration": {
+      "target": ["ML-DSA-65"],
+      "approach": "add_pq_alongside_classical",
+      "steps": ["ML-DSA-65-Schlüsselpaar erzeugen", "Beide Schlüssel im JWKS veröffentlichen", "Clients auf ML-DSA-Prüfung umstellen", "RS256 nach Übergangszeit entfernen"],
+      "blockers": ["Die eingesetzte JOSE-Bibliothek unterstützt ML-DSA noch nicht"],
+      "stopgap": { "change": "Schlüsselrotation auf 90 Tage verkürzen", "reason": "Begrenzt das Zeitfenster, bis ML-DSA in der Bibliothek verfügbar ist." },
+      "effort": "medium",
+      "references": ["draft-ietf-cose-dilithium", "FIPS 204"]
+    },
+    "remediation_status": "planned",
+    "found_by": "code-reader",
+    "also_found_by": ["dependency-audit"]
+  },
+  {
+    "fingerprint": "vpn-gateway:key_exchange:modp2048:ikev2",
+    "verdict": "confirmed",
+    "title": "Site-to-Site-VPN nutzt IKEv2 mit DH-Gruppe 14 (MODP-2048)",
+    "scope": { "kind": "system", "name": "VPN-Gateway", "unit": "sys-vpn" },
+    "asset": { "family": "DH", "algorithm": "DH MODP-2048 (Gruppe 14)", "parameters": "group14", "key_bits": 2048, "function": "key_exchange", "protocol": "IKEv2", "quantum_status": "vulnerable" },
+    "evidence": [
+      { "kind": "config", "repository": "network-configs", "ref": "vpn/ipsec.conf", "line": 18, "description": "ike=aes256-sha256-modp2048!" }
+    ],
+    "evidence_level": "code",
+    "on_by_default": true,
+    "control": "configuration",
+    "confidence": "high",
+    "blast_radius": { "reach": "organization_wide", "what_falls_next": ["Gesamter Verkehr zwischen Rechenzentrum und Filialen"], "stays_isolated": [], "rationale": "Alle Standortverbindungen laufen über diesen Tunnel." },
+    "exposure": { "harvest_now_decrypt_later": "yes", "data_lifetime": "long", "key_lifetime": "short", "reachability": "public", "rationale": "Der Tunnel läuft über das Internet und transportiert Personal- und Kundendaten." },
+    "severity": { "level": "high", "rationale": "Organisationsweiter Verkehr über das Internet, Harvest-now-decrypt-later möglich." },
+    "migration": {
+      "target": ["IKEv2 mit zusätzlichem ML-KEM-768 (RFC 9370)"],
+      "approach": "enable_hybrid",
+      "steps": ["strongSwan auf 6.0 oder neuer aktualisieren", "Zusätzlichen Schlüsseltausch ke1_mlkem768 konfigurieren", "Gegenstellen in den Filialen nacheinander umstellen"],
+      "blockers": ["Filial-Router des Herstellers unterstützen RFC 9370 erst ab Firmware 8.2"],
+      "effort": "large",
+      "references": ["RFC 9370", "BSI TR-02102-3"]
+    },
+    "remediation_status": "blocked"
+  },
+  {
+    "fingerprint": "interne-pki:signature:rsa4096:root-ca",
+    "verdict": "confirmed",
+    "title": "Interne Root-CA signiert mit RSA-4096",
+    "description": "Die Offline-Root-CA ist bis 2041 gültig. Alle internen TLS-Server-, Client- und Code-Signing-Zertifikate hängen an ihr.",
+    "scope": { "kind": "system", "name": "Interne PKI", "unit": "sys-pki" },
+    "asset": { "family": "RSA", "algorithm": "sha256WithRSAEncryption", "key_bits": 4096, "function": "signature", "protocol": "X.509", "quantum_status": "vulnerable" },
+    "evidence": [
+      { "kind": "internal_document", "ref": "PKI-Betriebshandbuch v3.2, Kapitel 4", "description": "Root-CA: RSA 4096, SHA-256, gültig 2021–2041", "observed_at": "2026-11-20" },
+      { "kind": "observation", "ref": "/etc/pki/ca-trust/source/anchors/corp-root.pem", "description": "openssl x509 -text bestätigt RSA 4096 und Ablauf 2041-03-01", "method": "openssl x509 -in corp-root.pem -noout -text", "live": false }
+    ],
+    "evidence_level": "code",
+    "on_by_default": true,
+    "control": "first_party",
+    "confidence": "high",
+    "blast_radius": { "reach": "organization_wide", "what_falls_next": ["Alle internen TLS-Verbindungen", "Client-Zertifikate der Mitarbeitenden", "Code-Signing der CI/CD-Pipeline"], "stays_isolated": ["Öffentliche Webzertifikate (externe CA)"], "rationale": "Die Root-CA ist Vertrauensanker für die gesamte interne Infrastruktur." },
+    "exposure": { "harvest_now_decrypt_later": "not_applicable", "data_lifetime": "long", "key_lifetime": "long", "reachability": "internal", "rationale": "Keine Verschlüsselung, aber die Laufzeit bis 2041 reicht weit in den Zeitraum möglicher Quantencomputer." },
+    "severity": { "level": "high", "rationale": "Vertrauensanker mit Laufzeit bis 2041; eine Fälschung kompromittiert alle internen Systeme.", "raised_by_blast_radius": true },
+    "migration": {
+      "target": ["ML-DSA-87", "Composite ML-DSA-87 + RSA-4096"],
+      "approach": "add_pq_alongside_classical",
+      "steps": ["Parallele ML-DSA-87-Root-CA aufbauen", "Neue Intermediate-CA mit Composite-Signatur ausstellen", "Vertrauensspeicher aller Clients um die neue Root erweitern", "Alte Root nach Ablauf aller ausgestellten Zertifikate zurückziehen"],
+      "blockers": ["HSM-Firmware für ML-DSA noch nicht zertifiziert"],
+      "effort": "large",
+      "references": ["FIPS 204", "draft-ietf-lamps-pq-composite-sigs"]
+    },
+    "remediation_status": "open",
+    "related": ["ci-cd-code-signing:signature:rsa3072:release-key"]
+  },
+  {
+    "fingerprint": "ci-cd-code-signing:signature:rsa3072:release-key",
+    "verdict": "confirmed",
+    "title": "Release-Artefakte werden mit RSA-3072 signiert",
+    "scope": { "kind": "repository", "name": "CI/CD Code-Signing", "unit": "repo-pipeline" },
+    "asset": { "family": "RSA", "algorithm": "RSA-3072 PKCS#1 v1.5", "key_bits": 3072, "function": "signature", "quantum_status": "vulnerable" },
+    "evidence": [
+      { "kind": "config", "ref": ".gitlab-ci.yml", "line": 112, "description": "cosign sign --key pkcs11:object=release-rsa3072" }
+    ],
+    "evidence_level": "code",
+    "on_by_default": true,
+    "control": "first_party",
+    "confidence": "medium",
+    "blast_radius": { "reach": "multiple_systems", "what_falls_next": ["Firmware-Updates der Kassensysteme", "Desktop-Clients"], "stays_isolated": ["Container-Images (separater Schlüssel)"], "rationale": "Geräte im Feld prüfen Updates gegen diesen Schlüssel über Jahre." },
+    "exposure": { "harvest_now_decrypt_later": "not_applicable", "data_lifetime": "long", "key_lifetime": "long", "reachability": "public", "rationale": "Signierte Firmware bleibt bis zu 15 Jahre im Feld." },
+    "severity": { "level": "medium", "rationale": "Langlebige Signaturen, aber Austausch über reguläre Updates möglich." },
+    "migration": {
+      "target": ["LMS (SP 800-208)", "ML-DSA-65"],
+      "approach": "add_pq_alongside_classical",
+      "steps": ["LMS-Schlüssel im HSM erzeugen", "Firmware mit RSA und LMS doppelt signieren", "Bootloader-Prüfung auf LMS erweitern"],
+      "effort": "large"
+    },
+    "remediation_status": "open"
+  },
+  {
+    "fingerprint": "payment-hsm-cluster:key_exchange:rsa-oaep:key-wrap",
+    "verdict": "confirmed",
+    "title": "Schlüsselimport ins Payment-HSM nutzt RSA-OAEP-2048",
+    "scope": { "kind": "vendor", "name": "Payment-HSM Cluster", "unit": "vendor-hsm" },
+    "asset": { "family": "RSA", "algorithm": "RSA-OAEP-2048", "key_bits": 2048, "function": "public_key_encryption", "quantum_status": "vulnerable" },
+    "evidence": [
+      { "kind": "document", "ref": "https://vendor.example/hsm/payshield-key-import.pdf", "description": "Remote Key Loading verwendet RSA-OAEP mit 2048-Bit-Transportschlüssel.", "observed_at": "2026-11-28" },
+      { "kind": "attestation", "ref": "E-Mail Hersteller-Support, Ticket 48213", "description": "Hersteller bestätigt: PQC-Key-Wrap erst mit Firmware 4.0 (geplant 2027).", "observed_at": "2026-12-02" }
+    ],
+    "evidence_level": "stated",
+    "on_by_default": true,
+    "control": "vendor",
+    "confidence": "medium",
+    "blast_radius": { "reach": "multiple_systems", "what_falls_next": ["Zonen-Master-Keys der Terminals"], "stays_isolated": ["Bereits im HSM erzeugte Schlüssel"], "rationale": "Betroffen sind nur Schlüssel, die importiert werden." },
+    "exposure": { "harvest_now_decrypt_later": "yes", "data_lifetime": "long", "key_lifetime": "long", "reachability": "internal", "rationale": "Ein mitgeschnittener Schlüsselimport gibt später den Master-Key preis." },
+    "severity": { "level": "medium", "rationale": "Harvest-now-decrypt-later möglich, aber nur im internen Netz und selten genutzt." },
+    "migration": {
+      "target": ["ML-KEM-1024 Key-Wrap"],
+      "approach": "vendor_request",
+      "steps": ["Roadmap für Firmware 4.0 beim Hersteller verbindlich anfragen", "Schlüsselimporte bis dahin nur in der Key-Ceremony mit Komponententeilung durchführen"],
+      "blockers": ["Firmware mit PQC-Key-Wrap nicht vor 2027 verfügbar"],
+      "stopgap": { "change": "Remote Key Loading deaktivieren, Import nur vor Ort", "reason": "Verhindert Mitschnitt im Netz, bis der Hersteller liefert." },
+      "effort": "unknown"
+    },
+    "remediation_status": "blocked"
+  },
+  {
+    "fingerprint": "mobile-app-backend:symmetric_encryption:aes128-gcm:src/storage/crypto.go",
+    "verdict": "confirmed",
+    "title": "Dokumentenspeicher verschlüsselt mit AES-128-GCM",
+    "scope": { "kind": "repository", "name": "mobile-app-backend (Git)", "unit": "repo-mobile-backend" },
+    "asset": { "family": "symmetric", "algorithm": "AES-128-GCM", "key_bits": 128, "function": "encryption_at_rest", "quantum_status": "symmetric_review" },
+    "evidence": [
+      { "kind": "source", "ref": "src/storage/crypto.go", "line": 27, "description": "key := make([]byte, 16) // AES-128" }
+    ],
+    "evidence_level": "code",
+    "on_by_default": true,
+    "control": "first_party",
+    "confidence": "high",
+    "blast_radius": { "reach": "single_system", "what_falls_next": [], "stays_isolated": ["Andere Dienste"], "rationale": "Nur der Dokumentenspeicher dieses Dienstes." },
+    "exposure": { "harvest_now_decrypt_later": "no", "data_lifetime": "long", "key_lifetime": "medium", "reachability": "internal", "rationale": "Grover halbiert die Sicherheit auf etwa 64 Bit; für langfristige Daten ist AES-256 empfohlen." },
+    "severity": { "level": "low", "rationale": "Kein Shor-Risiko; Grover-Angriff auf AES-128 gilt als praktisch nicht durchführbar." },
+    "migration": {
+      "target": ["AES-256-GCM"],
+      "approach": "increase_symmetric_strength",
+      "steps": ["Schlüssellänge auf 32 Byte erhöhen", "Bestandsdaten bei der nächsten Schlüsselrotation neu verschlüsseln"],
+      "effort": "small"
+    },
+    "remediation_status": "open"
+  },
+  {
+    "fingerprint": "openssl-1.1.1:other:no-pqc:mobile-app-backend",
+    "verdict": "confirmed",
+    "title": "Basis-Image enthält OpenSSL 1.1.1 ohne PQC-Unterstützung",
+    "scope": { "kind": "dependency", "name": "OpenSSL 1.1.1w", "unit": "dep-openssl" },
+    "asset": { "family": "other", "algorithm": "OpenSSL 1.1.1w", "function": "other", "quantum_status": "unknown" },
+    "evidence": [
+      { "kind": "config", "repository": "mobile-app-backend", "ref": "Dockerfile", "line": 1, "description": "FROM debian:bullseye-slim (OpenSSL 1.1.1w)" }
+    ],
+    "evidence_level": "code",
+    "control": "dependency",
+    "confidence": "high",
+    "severity": { "level": "medium", "rationale": "Ohne Upgrade ist keine hybride Schlüsselvereinbarung möglich; die Version ist außerdem End of Life." },
+    "migration": {
+      "target": ["OpenSSL 3.5 LTS"],
+      "approach": "upgrade_dependency",
+      "steps": ["Basis-Image auf debian:trixie-slim umstellen", "Integrationstests gegen OpenSSL 3.5 ausführen"],
+      "effort": "small"
+    },
+    "remediation_status": "approved"
+  },
+  {
+    "fingerprint": "staging-webshop:key_exchange:x25519mlkem768:staging.shop.example.com-443",
+    "verdict": "confirmed",
+    "title": "Staging-Webshop handelt bereits X25519MLKEM768 aus",
+    "scope": { "kind": "system", "name": "Staging Webshop", "unit": "sys-staging-shop" },
+    "asset": { "family": "hybrid", "algorithm": "X25519MLKEM768", "key_bits": 256, "function": "key_exchange", "protocol": "TLS 1.3", "quantum_status": "hybrid" },
+    "evidence": [
+      { "kind": "observation", "ref": "staging.shop.example.com:443", "description": "Negotiated group: X25519MLKEM768", "method": "openssl s_client -connect staging.shop.example.com:443 -groups X25519MLKEM768", "live": true, "observed_at": "2026-12-03" }
+    ],
+    "evidence_level": "live",
+    "control": "configuration",
+    "confidence": "high",
+    "severity": { "level": "informational", "rationale": "Bereits hybrid, dient als Referenz für die Produktion." },
+    "remediation_status": "remediated",
+    "remediation_evidence": "Nginx mit OpenSSL 3.5 ausgerollt; Aushandlung der hybriden Gruppe am 03.12.2026 per openssl s_client verifiziert."
+  },
+  {
+    "fingerprint": "legacy-erp:public_key_encryption:rsa1024:rfc-connector",
+    "verdict": "confirmed",
+    "title": "RFC-Schnittstelle des Legacy-ERP nutzt RSA-1024",
+    "scope": { "kind": "system", "name": "Legacy-ERP (SAP R/3)", "unit": "sys-erp" },
+    "asset": { "family": "RSA", "algorithm": "RSA-1024", "key_bits": 1024, "function": "public_key_encryption", "quantum_status": "vulnerable" },
+    "evidence": [
+      { "kind": "internal_document", "ref": "Architekturdokument ERP-Schnittstellen, S. 14", "description": "SNC-Verbindung mit RSA 1024 Bit", "observed_at": "2026-11-15" }
+    ],
+    "evidence_level": "stated",
+    "control": "vendor",
+    "confidence": "medium",
+    "exposure": { "harvest_now_decrypt_later": "yes", "data_lifetime": "medium", "key_lifetime": "long", "reachability": "internal", "rationale": "Nur internes Netz; das System wird 2027 abgeschaltet." },
+    "severity": { "level": "medium", "rationale": "Klassisch bereits schwach, aber nur intern und mit absehbarer Abschaltung." },
+    "migration": {
+      "target": ["Abschaltung im Zuge der S/4HANA-Migration"],
+      "approach": "retire",
+      "steps": ["Schnittstelle bis zur Abschaltung auf das interne Segment beschränken"],
+      "effort": "unknown"
+    },
+    "remediation_status": "accepted_risk"
+  },
+  {
+    "fingerprint": "data-warehouse:public_key_encryption:unknown:backup-key-wrap",
+    "verdict": "needs_validation",
+    "title": "Backup-Verschlüsselung des Data Warehouse nutzt vermutlich RSA-Key-Wrap",
+    "scope": { "kind": "system", "name": "Data Warehouse", "unit": "sys-dwh" },
+    "asset": { "family": "RSA", "algorithm": "RSA (Schlüssellänge unbekannt)", "key_bits": null, "function": "public_key_encryption", "quantum_status": "vulnerable" },
+    "evidence": [
+      { "kind": "document", "ref": "https://vendor.example/backup/encryption-overview", "description": "Datenträgerschlüssel werden mit einem RSA-Schlüssel des Backup-Servers verpackt.", "observed_at": "2026-11-30" }
+    ],
+    "evidence_level": "stated",
+    "provisional_band": "high",
+    "control": "vendor",
+    "confidence": "low",
+    "validation_plan": ["Backup-Konfiguration auslesen und Schlüsseltyp bestätigen", "Prüfen, ob Backups extern gelagert werden"]
+  },
+  {
+    "fingerprint": "intranet:signature:rsa-sha256:saml-idp",
+    "verdict": "needs_validation",
+    "title": "SAML-Assertions des Intranet-IdP vermutlich RSA-signiert",
+    "scope": { "kind": "system", "name": "Intranet", "unit": "sys-intranet" },
+    "evidence": [
+      { "kind": "observation", "ref": "https://intranet.corp.local/saml/metadata", "description": "Metadaten enthalten ein RSA-Zertifikat; der Signaturalgorithmus der Assertions ist noch nicht geprüft.", "live": true, "observed_at": "2026-12-02" }
+    ],
+    "evidence_level": "live",
+    "provisional_band": "medium",
+    "confidence": "medium",
+    "validation_plan": ["Eine Assertion mitschneiden und SignatureMethod prüfen"]
+  },
+  {
+    "fingerprint": "kunden-api:hash:md5:test/fixtures/names.ts",
+    "verdict": "rejected",
+    "title": "MD5 in Testdaten",
+    "scope": { "kind": "repository", "name": "Kunden-API", "unit": "repo-kunden-api" },
+    "evidence": [
+      { "kind": "source", "ref": "test/fixtures/names.ts", "line": 3, "description": "createHash('md5') für Dateinamen von Testdaten" }
+    ],
+    "reason": "Keine Sicherheitsfunktion, nur Namensbildung in Tests."
+  }
+]
