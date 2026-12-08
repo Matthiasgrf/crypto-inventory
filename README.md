@@ -193,13 +193,13 @@ Erneute Scans aktualisieren bestehende Einträge, es entstehen keine Duplikate. 
   ```
 
 - **Abbildung**: Jeder Befund wird ein Krypto-Asset beim IT-Asset seines Scopes (Repository → Repository, System → Anwendung, Hersteller → Cloud-Service, Abhängigkeit → Sonstiges). Ein bestehendes IT-Asset mit gleichem Namen, etwa aus LeanIX, wird wiederverwendet. Algorithmus, Primitiv und Schlüssellänge kommen aus `asset`, die Fundstelle aus dem ersten Nachweis. Die vollständige Bewertung steht unter `properties.mpq` und erscheint auf der Detailseite.
-- **Findings**: Die Standardregel `MPQ-FINDING` erzeugt für jeden bestätigten (`confirmed`) und nicht behobenen Befund ein Finding. Titel, Schwere (`informational` → info) und Maßnahme (Ziel, Vorgehen, Schritte, Blocker, Übergangslösung) übernimmt sie aus dem Befund. Meldet der Skill später `remediation_status: remediated`, schließt sich das Finding beim nächsten Import automatisch.
+- **Findings**: Die Standardregel `MPQ-FINDING` erzeugt für jeden bestätigten (`confirmed`) und nicht behobenen Befund ein Finding. Titel, Schwere (`informational` → info) und Maßnahme (Ziel, Vorgehen, Schritte, Blocker, Übergangslösung) übernimmt sie aus dem Befund. Meldet der Skill später `remediation_status: remediated`, schließt sich das Finding beim nächsten Import automatisch. Meldet er `accepted_risk`, wird das Finding auf *Risiko akzeptiert* gesetzt, mit einer Notiz. Nimmt er die Akzeptanz zurück, öffnet es sich wieder. Übernommen wird nur eine Änderung in der Quelle: Wer den Status im Tool ändert, behält ihn auch nach erneutem Import, und ein *False Positive* wird nie überschrieben.
 - **Beispiel zum Testen**: `examples/migrate-post-quantum-findings.json` (14 Befunde, schemakonform). Die Scope-Namen entsprechen den Demo-Daten, sodass die Befunde nach *Demo-Daten laden* an den vorhandenen IT-Assets hängen.
 - **Filter**: `rejected` wird nie übernommen. `needs_validation` nur auf Wunsch (Häkchen bzw. `--include-unvalidated`), dann ohne MPQ-Finding.
 - **Erneute Importe** aktualisieren die Einträge über den `fingerprint` des Befunds, auch wenn sich Titel oder Fundstelle ändern.
 - Die übrigen Regeln (z. B. `PQC-VULNERABLE`, `PQC-HNDL`) bewerten die importierten Krypto-Assets zusätzlich. Wer nur die Sicht des Skills will, deaktiviert sie unter *Richtlinien*.
 
-Regeln können generell Titel, Maßnahme und Schwere aus dem Datensatz lesen (`policy_rules.title_field`, `remediation_field`, `severity_field`, jeweils ein Punkt-Pfad wie `properties.mpq.title`).
+Regeln können generell Titel, Maßnahme und Schwere aus dem Datensatz lesen (`policy_rules.title_field`, `remediation_field`, `severity_field`, jeweils ein Punkt-Pfad wie `properties.mpq.title`). Mit `status_field` übernimmt eine Regel außerdem `accepted_risk` aus dem Datensatz.
 
 ## LeanIX-Integration
 

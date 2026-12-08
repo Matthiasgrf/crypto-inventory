@@ -210,6 +210,43 @@ select pg_temp.check((select f.status = 'resolved' from public.findings f join p
 -- Regeln ohne *_field verhalten sich unverändert
 select pg_temp.check((select f.title = r.name from public.findings f join public.policy_rules r on r.id = f.rule_id join public.crypto_assets c on c.id = f.crypto_asset_id
   where r.code = 'WEAK-RSA-2048' and c.dedup_key = 'mpq1'), 'Standardregeln nutzen weiter den Regelnamen');
+-- accepted_risk aus der Quelle
+create or replace function pg_temp.mpq_status(k text) returns text language sql as $$
+  select f.status::text from public.findings f join public.policy_rules r on r.id = f.rule_id join public.crypto_assets c on c.id = f.crypto_asset_id
+  where r.code = 'MPQ-FINDING' and c.dedup_key = k $$;
+create or replace function pg_temp.mpq_set(k text, st text) returns void language sql as $$
+  update public.crypto_assets set properties = jsonb_set(properties, '{mpq,remediation_status}', to_jsonb(st)) where dedup_key = k $$;
+insert into public.crypto_assets (org_id, asset_id, asset_type, name, algorithm, key_size, source, properties, dedup_key)
+  select org, asset, 'algorithm', 'ERP RSA-1024', 'RSA', 1024, 'migrate-post-quantum',
+    '{"mpq":{"fingerprint":"fp3","verdict":"confirmed","title":"ERP","severity":"medium","remediation_status":"accepted_risk"}}', 'mpq3' from ctx;
+select pg_temp.check(pg_temp.mpq_status('mpq3') = 'accepted_risk', 'accepted_risk aus der Quelle übernommen');
+select pg_temp.check((select notes like 'Risikoakzeptanz%' from public.findings f join public.crypto_assets c on c.id = f.crypto_asset_id join public.policy_rules r on r.id = f.rule_id where r.code = 'MPQ-FINDING' and c.dedup_key = 'mpq3'), 'Notiz zur Risikoakzeptanz');
+-- Nutzerentscheidung bleibt bei erneutem Import mit unverändertem Quellstatus
+update public.findings f set status = 'open' from public.policy_rules r, public.crypto_assets c
+ where r.id = f.rule_id and c.id = f.crypto_asset_id and r.code = 'MPQ-FINDING' and c.dedup_key = 'mpq3';
+update public.crypto_assets set properties = jsonb_set(properties, '{mpq,title}', '"ERP neu"') where dedup_key = 'mpq3';
+select pg_temp.check(pg_temp.mpq_status('mpq3') = 'open', 'Vom Nutzer geöffnetes Finding bleibt offen');
+-- Quelle wechselt: planned -> accepted_risk -> open
+select pg_temp.mpq_set('mpq3', 'planned');
+select pg_temp.check(pg_temp.mpq_status('mpq3') = 'open', 'planned lässt das Finding offen');
+select pg_temp.mpq_set('mpq3', 'accepted_risk');
+select pg_temp.check(pg_temp.mpq_status('mpq3') = 'accepted_risk', 'erneute Akzeptanz der Quelle übernommen');
+select pg_temp.mpq_set('mpq3', 'open');
+select pg_temp.check(pg_temp.mpq_status('mpq3') = 'open', 'zurückgenommene Akzeptanz öffnet das Finding');
+-- akzeptiert und dann behoben -> geschlossen
+select pg_temp.mpq_set('mpq3', 'accepted_risk');
+select pg_temp.mpq_set('mpq3', 'remediated');
+select pg_temp.check(pg_temp.mpq_status('mpq3') = 'resolved', 'akzeptierter, dann behobener Befund wird geschlossen');
+-- false_positive des Nutzers bleibt
+select pg_temp.mpq_set('mpq3', 'open');
+update public.findings f set status = 'false_positive' from public.policy_rules r, public.crypto_assets c
+ where r.id = f.rule_id and c.id = f.crypto_asset_id and r.code = 'MPQ-FINDING' and c.dedup_key = 'mpq3';
+select pg_temp.mpq_set('mpq3', 'accepted_risk');
+select pg_temp.check(pg_temp.mpq_status('mpq3') = 'false_positive', 'false_positive wird nicht überschrieben');
+do $$ begin
+  update public.findings set source_status = 'x';
+  raise exception 'TEST FEHLGESCHLAGEN: source_status für Nutzer schreibbar';
+exception when insufficient_privilege then null; end $$;
 do $$ begin
   perform public.seed_mpq_policies((select org from ctx));
   raise exception 'TEST FEHLGESCHLAGEN: seed_mpq_policies für Nutzer aufrufbar';

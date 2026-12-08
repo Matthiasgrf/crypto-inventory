@@ -150,7 +150,7 @@ export function DiscoveryPage() {
             </div>
             {pending.mpq && (
               <div className="space-y-2 rounded-md bg-surface-1 p-3 text-sm">
-                <p className="text-ink-700">Befunde aus <span className="font-medium">migrate-post-quantum</span>: Jeder Befund wird ein Krypto-Asset beim jeweiligen Scope (Repository, System, Hersteller). Bestätigte, nicht behobene Befunde erzeugen über die Regel <span className="font-mono text-xs">MPQ-FINDING</span> ein Finding mit Schwere und Migrationsweg aus der Bewertung des Skills. Erneute Importe aktualisieren die Einträge anhand des <span className="font-mono text-xs">fingerprint</span>.</p>
+                <p className="text-ink-700">Befunde aus <span className="font-medium">migrate-post-quantum</span>: Jeder Befund wird ein Krypto-Asset beim jeweiligen Scope (Repository, System, Hersteller). Bestätigte, nicht behobene Befunde erzeugen über die Regel <span className="font-mono text-xs">MPQ-FINDING</span> ein Finding mit Schwere und Migrationsweg aus der Bewertung des Skills; <span className="font-mono text-xs">accepted_risk</span> wird als Risikoakzeptanz übernommen. Erneute Importe aktualisieren die Einträge anhand des <span className="font-mono text-xs">fingerprint</span>.</p>
                 {pending.mpq.needsValidation > 0 && (
                   <label className="flex items-center gap-2">
                     <input type="checkbox" checked={pending.mpq.includeNeedsValidation} disabled={busy}
