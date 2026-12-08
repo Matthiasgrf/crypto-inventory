@@ -69,6 +69,18 @@ Produktions-Build (liegt danach in `dist/`, das als statische Seite gehostet wer
 npm run build
 ```
 
+### Hosting auf GitHub Pages
+
+Der Workflow `.github/workflows/pages.yml` testet und baut die App bei jedem Push auf `main` und veröffentlicht sie unter `https://<github-user>.github.io/<repo>/`. Manuell starten lässt er sich unter *Actions → Deploy to GitHub Pages → Run workflow*.
+
+1. Im Repository unter *Settings → Pages* als **Source „GitHub Actions“** wählen.
+2. Den Code nach `main` bringen. Der Workflow läuft dann automatisch.
+3. In Supabase unter *Authentication → URL Configuration* die Pages-Adresse als *Site URL* und als *Redirect URL* eintragen, z. B. `https://matthiasgrf.github.io/crypto-inventory/`.
+
+Supabase-URL und Publishable Key stehen als Standardwerte im Workflow. Sie lassen sich über Repository-Variablen `VITE_SUPABASE_URL` und `VITE_SUPABASE_PUBLISHABLE_KEY` überschreiben (*Settings → Secrets and variables → Actions → Variables*). Der Unterpfad wird über `BASE_PATH` gesetzt. Damit Deep Links wie `/crypto-inventory/findings` funktionieren, wird `index.html` als `404.html` mitveröffentlicht.
+
+Eine öffentlich erreichbare App heißt auch: Jeder kann sich registrieren und eine eigene, von anderen getrennte Organisation anlegen. Wer das nicht will, schaltet unter *Authentication → Sign In / Providers* die Option *Allow new users to sign up* ab und lädt Nutzer nur noch über die Einstellungen der App ein. Wer eingeladen ist, braucht dann ein Konto, das ein Admin im Supabase-Dashboard unter *Authentication → Users → Invite user* anlegt.
+
 ### Datenbank
 
 Die Migrationen in `supabase/migrations/` sind im Projekt **crypto-manager** bereits eingespielt. Für ein neues Projekt verknüpft man es zuerst mit der Supabase CLI:

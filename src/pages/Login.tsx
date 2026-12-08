@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Lock, ShieldCheck, Atom, Radar } from 'lucide-react'
-import { supabase } from '../lib/supabase'
+import { appUrl, supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { errorMessage } from '../lib/labels'
 import { Button, ErrorBox, Field, Input, Notice, cx } from '../components/ui'
@@ -26,12 +26,12 @@ export function LoginPage() {
       } else if (mode === 'signup') {
         if (password.length < 10) throw new Error('Das Passwort muss mindestens 10 Zeichen lang sein.')
         const { data, error } = await supabase.auth.signUp({
-          email, password, options: { data: { full_name: fullName }, emailRedirectTo: window.location.origin },
+          email, password, options: { data: { full_name: fullName }, emailRedirectTo: appUrl() },
         })
         if (error) throw error
         if (!data.session) setInfo('Fast geschafft: Bitte bestätige deine E-Mail-Adresse über den Link, den wir dir gesendet haben.')
       } else {
-        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin })
+        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: appUrl() })
         if (error) throw error
         setInfo('Falls ein Konto existiert, wurde eine E-Mail zum Zurücksetzen des Passworts versendet.')
       }

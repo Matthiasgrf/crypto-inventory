@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { cx } from './ui'
 
 /**
@@ -30,7 +31,7 @@ export function BarList({ data, emptyText = 'Keine Daten', valueSuffix }: { data
       {data.map((d) => (
         <li key={d.key} className="relative" onMouseEnter={() => setHover(d.key)} onMouseLeave={() => setHover(null)}>
           <div className="mb-1 flex items-center justify-between gap-2 text-xs">
-            <span className="flex min-w-0 items-center gap-1.5 truncate text-ink-700">{d.icon}{d.href ? <a className="truncate hover:underline" href={d.href}>{d.label}</a> : <span className="truncate">{d.label}</span>}</span>
+            <span className="flex min-w-0 items-center gap-1.5 truncate text-ink-700">{d.icon}{d.href ? <Link className="truncate hover:underline" to={d.href}>{d.label}</Link> : <span className="truncate">{d.label}</span>}</span>
             <span className="tabular-nums text-ink-900">{d.value.toLocaleString('de-DE')}{valueSuffix}</span>
           </div>
           <div className="h-2 w-full rounded-full bg-surface-2">
@@ -69,7 +70,7 @@ export function StackedBar({ data, height = 14 }: { data: Datum[]; height?: numb
           <li key={d.key} className="flex items-center justify-between gap-2" onMouseEnter={() => setHover(d.key)} onMouseLeave={() => setHover(null)}>
             <span className="flex items-center gap-1.5 text-ink-700">
               <span className="inline-block size-2.5 rounded-sm" style={{ background: d.color }} aria-hidden />
-              {d.icon}{d.href ? <a href={d.href} className="hover:underline">{d.label}</a> : d.label}
+              {d.icon}{d.href ? <Link to={d.href} className="hover:underline">{d.label}</Link> : d.label}
             </span>
             <span className="tabular-nums text-ink-900">{d.value.toLocaleString('de-DE')} <span className="text-ink-500">· {pct(d.value, total)}</span></span>
           </li>
